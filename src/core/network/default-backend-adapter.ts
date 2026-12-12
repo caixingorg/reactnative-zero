@@ -35,7 +35,10 @@ function createEnvelopeError(
   return new AppApiError({
     kind: isExpired ? 'unauthorized' : 'business',
     code: String(envelope.code),
-    message: envelope.message ?? fallbackMessage ?? `业务请求失败 (${envelope.code})`,
+    message:
+      typeof envelope.message === 'string'
+        ? envelope.message
+        : (fallbackMessage ?? `业务请求失败 (${envelope.code})`),
     httpStatus,
   });
 }
@@ -62,10 +65,10 @@ export function createDefaultBackendAdapter(): BackendAdapter {
 
     unwrapEnvelope<T>(httpStatus: number, rawBody: unknown): T {
       if (isStandardEnvelope(rawBody)) {
-        if (rawBody.code === 0 || rawBody.code === 200) {
-          return rawBody.data as T;
+        if (rawBody.code !== 0 && rawBody.code !== 200) {
+          throw createEnvelopeError(rawBody, httpStatus);
         }
-        throw createEnvelopeError(rawBody, httpStatus);
+        if (httpStatus >= 200 && httpStatus < 300) return rawBody.data as T;
       }
 
       if (httpStatus >= 200 && httpStatus < 300) {
@@ -86,6 +89,13 @@ export function createDefaultBackendAdapter(): BackendAdapter {
       }
 
       if (isAxiosError(error)) {
+        if (error.code === 'ERR_CANCELED') {
+          return new AppApiError({
+            kind: 'network',
+            code: error.code,
+            message: 'Request canceled',
+          });
+        }
         const status = error.response?.status;
         const body = error.response?.data;
         if (status !== undefined && isStandardEnvelope(body)) {

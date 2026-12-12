@@ -119,7 +119,7 @@ describe('Seam 1: Secure Hybrid WebView domain allowlist & zod-validated bidirec
         requestId: 'req-3',
         action: 'closeContainer',
       }),
-      originUrl: 'https://attacker.evil.com/exploit',
+      originUrl: 'https://attacker.evil.com/exploit?code=private-query#private-fragment',
       trustedHosts: ['example.com'],
       logger: runtime.logger,
       handlers,
@@ -143,7 +143,7 @@ describe('Seam 1: Secure Hybrid WebView domain allowlist & zod-validated bidirec
     // 3. Malformed / injected payload is safely rejected without throwing
     const malformedReply = await dispatchBridgeMessage({
       rawMessage: '{"bridgeVersion":"1.0","requestId":"req-4","action":"evalCode","code":"rm -rf"}',
-      originUrl: 'https://legal.example.com/activity',
+      originUrl: 'https://legal.example.com/private-path?code=private-query',
       trustedHosts: ['example.com'],
       logger: runtime.logger,
       handlers,
@@ -152,6 +152,9 @@ describe('Seam 1: Secure Hybrid WebView domain allowlist & zod-validated bidirec
     expect(
       runtime.logger.getRecentEntries().filter((entry) => entry.level === 'warn').length,
     ).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(runtime.logger.getRecentEntries())).not.toMatch(
+      /private-query|private-fragment|private-path/,
+    );
   });
 
   it('blocks untrusted URLs (hiding external open button on pseudo-schemes) and executes bidirectional JSBridge calls via bridgeChannelRef', async () => {

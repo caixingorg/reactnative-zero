@@ -1,0 +1,20 @@
+[
+  { "id": "lite", "preset": "lite", "add": [], "remove": [] },
+  { "id": "standard", "preset": "standard", "add": [], "remove": [] },
+  { "id": "enterprise", "preset": "enterprise", "add": [], "remove": [] },
+  { "id": "iap", "preset": "lite", "add": ["media", "upload", "iap"], "remove": [] },
+  { "id": "payment", "preset": "standard", "add": ["payment"], "remove": [] },
+  {
+    "id": "minimal",
+    "preset": "standard",
+    "add": [],
+    "remove": ["media", "biometrics", "webview"]
+  },
+  { "id": "music", "preset": "standard", "add": [], "remove": ["audio-video"] },
+  {
+    "id": "portal",
+    "preset": "enterprise",
+    "add": [],
+    "remove": ["location", "audio-video", "music"]
+  }
+]

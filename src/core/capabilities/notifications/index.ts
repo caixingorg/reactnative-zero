@@ -205,6 +205,7 @@ function createLazyNotificationsRuntime(sdkOverride?: ExpoNotificationsSdkLike):
           content: {
             title: payload.title,
             body: payload.body,
+            data: payload.data,
           },
           trigger: null,
         });

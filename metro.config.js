@@ -5,6 +5,11 @@ const { getDefaultConfig } = require('expo/metro-config');
 const projectRoot = __dirname;
 const config = getDefaultConfig(projectRoot);
 const upstreamResolveRequest = config.resolver.resolveRequest;
+const zodLocaleDirectory = path.dirname(require.resolve('zod/v4/locales'));
+const zodLocaleIndexes = new Set([
+  path.join(zodLocaleDirectory, 'index.js'),
+  path.join(zodLocaleDirectory, 'index.cjs'),
+]);
 
 const PRODUCTION_MODULE_REPLACEMENTS = new Map([
   [
@@ -27,6 +32,10 @@ const PRODUCTION_MODULE_REPLACEMENTS = new Map([
     path.resolve(projectRoot, 'src/features/auth/demo-credentials.ts'),
     path.resolve(projectRoot, 'src/features/auth/demo-credentials.prod.ts'),
   ],
+  [
+    path.resolve(projectRoot, 'src/features/auth/social-auth-mock.ts'),
+    path.resolve(projectRoot, 'src/features/auth/social-auth-mock.prod.ts'),
+  ],
 ]);
 
 // 原因：将 APP_VARIANT 纳入 Metro 缓存版本键，防止跨变体（如 staging 切 production）打包时命中旧的模块解析缓存
@@ -37,6 +46,15 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   const resolution = upstreamResolveRequest
     ? upstreamResolveRequest(context, moduleName, platform)
     : context.resolveRequest(context, moduleName, platform);
+
+  // 只裁剪 Zod 内部聚合导出的语言表。显式导入 zod/v4/locales 或单个语言仍走默认解析。
+  if (
+    (moduleName === '../locales/index.js' || moduleName === '../locales/index.cjs') &&
+    resolution.type === 'sourceFile' &&
+    zodLocaleIndexes.has(resolution.filePath)
+  ) {
+    return { ...resolution, filePath: path.join(projectRoot, 'config/zod-locales.ts') };
+  }
 
   if (
     process.env.APP_VARIANT === 'production' &&

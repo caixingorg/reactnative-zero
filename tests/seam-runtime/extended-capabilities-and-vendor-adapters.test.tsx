@@ -327,7 +327,7 @@ describe('Seam 1: Biometrics, Location, Notifications, Audio/Video, Device Feedb
       },
       getPermissionsAsync: async () => ({ status: 'granted', granted: true }),
       requestPermissionsAsync: async () => ({ status: 'granted', granted: true }),
-      scheduleNotificationAsync: async () => 'real-notif-id',
+      scheduleNotificationAsync: jest.fn(async () => 'real-notif-id'),
       setBadgeCountAsync: async () => true,
       getDevicePushTokenAsync: async () => ({ data: 'fcm-token' }),
     };
@@ -358,10 +358,14 @@ describe('Seam 1: Biometrics, Location, Notifications, Audio/Video, Device Feedb
       ).rejects.toThrow('Transient NotificationManager IPC failure');
 
       const secondAttempt = await capability.scheduleLocalNotificationWithPermission(
-        { title: '测试', body: '内容' },
+        { title: '测试', body: '内容', data: { route: '/settings' } },
         { title: '通知权限', description: '用途说明' },
       );
       expect(secondAttempt).toEqual({ notificationId: 'real-notif-id' });
+      expect(fakeSdk.scheduleNotificationAsync).toHaveBeenCalledWith({
+        content: { title: '测试', body: '内容', data: { route: '/settings' } },
+        trigger: null,
+      });
       expect(channelAttempts).toBe(2);
     } finally {
       jest.restoreAllMocks();

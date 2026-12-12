@@ -14,6 +14,8 @@
     "prepare": "husky",
     "preflight": "tsx scripts/preflight-env.ts",
     "init-app": "pnpm preflight && tsx scripts/init-app.ts",
+    "create-app": "tsx scripts/create-app.ts",
+    "verify:generated": "tsx scripts/verify-generated-apps.ts",
     "start": "APP_VARIANT=development expo start --dev-client",
     "start:staging": "APP_VARIANT=staging expo start --dev-client",
     "start:prod": "APP_VARIANT=production expo start --dev-client",

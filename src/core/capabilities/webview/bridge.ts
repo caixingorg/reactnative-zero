@@ -177,9 +177,7 @@ export async function dispatchBridgeMessage(options: {
   handlers: BridgeHandlers;
 }): Promise<BridgeDispatchOutcome> {
   if (!isTrustedWebUrl(options.originUrl, options.trustedHosts)) {
-    options.logger.warn('Blocked JSBridge call from untrusted web origin', {
-      originUrl: options.originUrl,
-    });
+    options.logger.warn('Blocked JSBridge call from untrusted web origin');
     return { accepted: false, reason: 'untrusted_origin' };
   }
 
@@ -187,17 +185,14 @@ export async function dispatchBridgeMessage(options: {
   try {
     decodedJson = JSON.parse(options.rawMessage);
   } catch {
-    options.logger.warn('Rejected non-JSON JSBridge payload', {
-      originUrl: options.originUrl,
-    });
+    options.logger.warn('Rejected non-JSON JSBridge payload');
     return { accepted: false, reason: 'invalid_payload' };
   }
 
   const parsed = bridgeRequestSchema.safeParse(decodedJson);
   if (!parsed.success) {
     options.logger.warn('Rejected malformed JSBridge command failing schema validation', {
-      originUrl: options.originUrl,
-      issues: parsed.error.issues.map((i) => i.message),
+      issues: parsed.error.issues.map((issue) => issue.code),
     });
     return { accepted: false, reason: 'invalid_payload' };
   }
@@ -208,7 +203,6 @@ export async function dispatchBridgeMessage(options: {
   ) {
     options.logger.warn(
       'Blocked JSBridge call missing valid top-frame capability token (possible iframe spoofing)',
-      { originUrl: options.originUrl },
     );
     return { accepted: false, reason: 'invalid_bridge_token' };
   }

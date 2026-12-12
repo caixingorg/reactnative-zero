@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import React from 'react';
-import { render, screen, userEvent, act } from '@testing-library/react-native';
+import { render, screen, userEvent, act, waitFor } from '@testing-library/react-native';
 import { appIdentity } from '@root/app.identity';
 import { createControllableNetworkMonitor } from '@/core/network/network-monitor';
 import {
@@ -13,8 +13,13 @@ import {
   createMemoryKeyValueStorage,
   createMemorySecretStorage,
 } from '@/core/storage/memory-storage';
-import { FeedDetailScreen, HomeStarterScreen } from '@/features/home';
-import { appTranslationResources } from '@/shared';
+import {
+  FeedDetailScreen,
+  HomeStarterScreen,
+  type PaginatedFeedResponse,
+  type FeedDetailItem,
+} from '@/features/home';
+import { appTranslationResources, createMockHttpTransport } from '@/shared';
 import { createTestRuntime } from '../helpers/create-test-runtime';
 import { TEST_RUNTIME_ENV } from '../helpers/test-env';
 
@@ -321,4 +326,119 @@ describe('Seam 1: TanStack Query Starter Slice (pagination, retry, detail, cache
     expect(clientD.getQueryData(['public', 'feed'])).toBeUndefined();
     persistenceD.unsubscribe();
   });
+});
+
+describe('Feed network boundary', () => {
+  const item = {
+    id: 'a',
+    title: 'A',
+    category: 'A',
+    summary: '',
+    status: 'published',
+    coverUrl: '',
+    publishedAt: '2026-11-17',
+  };
+  it.each([
+    { items: [], nextPage: 1 },
+    { items: [{ ...item, status: 'bad' }], nextPage: null },
+    { items: null, nextPage: null },
+  ])('rejects malformed items or non-advancing pagination before caching', async (payload) => {
+    const runtime = createTestRuntime({
+      overrides: { httpTransport: async () => ({ headers: {}, status: 200, data: payload }) },
+    });
+    const queryKey = ['feed', 'list'];
+    await render(
+      <AppRuntimeProvider runtime={runtime}>
+        <HomeStarterScreen />
+      </AppRuntimeProvider>,
+    );
+    await waitFor(() =>
+      expect(runtime.queryClient.getQueryState(queryKey)?.error).toMatchObject({
+        code: 'INVALID_RESPONSE',
+      }),
+    );
+    expect(runtime.queryClient.getQueryData(queryKey)).toBeUndefined();
+  });
+  it('rejects another article returned under the requested id', async () => {
+    const runtime = createTestRuntime({
+      overrides: {
+        httpTransport: async () => ({
+          headers: {},
+          status: 200,
+          data: { ...item, content: 'text' },
+        }),
+      },
+    });
+    await render(
+      <AppRuntimeProvider runtime={runtime}>
+        <FeedDetailScreen itemId="b" />
+      </AppRuntimeProvider>,
+    );
+    await waitFor(() =>
+      expect(runtime.queryClient.getQueryState(['feed', 'detail', 'b'])?.error).toMatchObject({
+        code: 'INVALID_RESPONSE',
+      }),
+    );
+    expect(runtime.queryClient.getQueryData(['feed', 'detail', 'b'])).toBeUndefined();
+  });
+});
+
+it('provides 20 reproducible pages only in the performance fixture and rejects unknown IDs', async () => {
+  const runtime = createTestRuntime({
+    overrides: { httpTransport: createMockHttpTransport({ performanceFeed: true }) },
+  });
+  const ids: string[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const result = await runtime.httpClient.get<PaginatedFeedResponse>('/feed', {
+      params: { page },
+    });
+    expect(result.nextPage).toBe(page === 20 ? null : page + 1);
+    expect(result.items).toHaveLength(25);
+    ids.push(...result.items.map((item) => item.id));
+  }
+  expect(new Set(ids).size).toBe(500);
+  expect((await runtime.httpClient.get<FeedDetailItem>('/feed/perf-500')).title).toContain('#500');
+  await expect(runtime.httpClient.get<FeedDetailItem>('/feed/perf-501')).rejects.toMatchObject({
+    httpStatus: 404,
+  });
+  await expect(runtime.httpClient.get('/feed', { params: { page: 21 } })).rejects.toMatchObject({
+    httpStatus: 404,
+  });
+  const channel = await runtime.httpClient.get<{ items: unknown[] }>('/channels/trending/items');
+  expect(channel.items).toHaveLength(8);
+  const regular = createTestRuntime({
+    overrides: { httpTransport: createMockHttpTransport({ performanceFeed: false }) },
+  });
+  expect((await regular.httpClient.get<PaginatedFeedResponse>('/feed')).items).toHaveLength(2);
+  await expect(regular.httpClient.get<FeedDetailItem>('/feed/feed-101')).rejects.toMatchObject({
+    httpStatus: 404,
+  });
+});
+
+it('cancels the underlying HTTP request when leaving an unfinished article', async () => {
+  let pending: AbortSignal | undefined;
+  const runtime = createTestRuntime({
+    identity: readyIdentity,
+    overrides: {
+      httpTransport: async ({ signal }) => {
+        pending = signal;
+        return new Promise((resolve) =>
+          signal?.addEventListener(
+            'abort',
+            () => resolve({ headers: {}, status: 200, data: null }),
+            { once: true },
+          ),
+        );
+      },
+    },
+  });
+  const view = await render(
+    <AppRuntimeProvider runtime={runtime}>
+      <FeedDetailScreen itemId="slow" />
+    </AppRuntimeProvider>,
+  );
+  await waitFor(() => expect(pending?.aborted).toBe(false));
+  await view.unmount();
+  expect(pending?.aborted).toBe(true);
+  expect(runtime.queryClient.getQueryData(['feed', 'detail', 'slow'])).toBeUndefined();
 });

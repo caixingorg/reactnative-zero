@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,7 +13,7 @@ export interface OfflineBannerProps {
   privacyGateStore: PrivacyGateStore;
 }
 
-// 原因：仅在二阶段隐私同意后启动监听，并采用绝对定位悬浮胶囊呈现，消除页面整体下推抖动与双重顶部安全区内边距
+// 原因：仅在二阶段隐私同意后展示，采用绝对定位悬浮胶囊呈现，消除页面整体下推抖动与双重顶部安全区内边距
 export function OfflineBanner({
   connectivityStore,
   privacyGateStore,
@@ -23,14 +23,6 @@ export function OfflineBanner({
   const insets = useSafeAreaInsets();
   const phase = useStore(privacyGateStore, (state) => state.phase);
   const isOnline = useStore(connectivityStore, (state) => state.isOnline);
-  const startMonitoring = useStore(connectivityStore, (state) => state.startMonitoring);
-
-  useEffect(() => {
-    if (phase !== 'ready') {
-      return;
-    }
-    return startMonitoring();
-  }, [phase, startMonitoring]);
 
   if (phase !== 'ready' || isOnline) {
     return null;

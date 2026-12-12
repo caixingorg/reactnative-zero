@@ -204,6 +204,18 @@ describe('Seam: SettingsScreen developer lab entry and stack back header', () =>
       expect(screen.queryByTestId('biometric-lock-overlay')).toBeNull();
     });
 
+    // A login in the same mounted shell must not inherit the previous unlock.
+    await act(async () => {
+      await runtime.authSessionStore.getState().clearSession();
+      await runtime.authSessionStore.getState().establishSession({
+        tokens: { accessToken: 'tok-2', refreshToken: 'ref-2' },
+        user: { id: 'u2', username: 'next', displayName: 'Next' },
+      });
+    });
+    expect(screen.getByTestId('biometric-lock-overlay')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('biometric-lock-unlock-btn'));
+    expect(screen.queryByTestId('biometric-lock-overlay')).toBeNull();
+
     // Revoke privacy consent via ConfirmDialog
     await fireEvent.press(screen.getByTestId('settings-revoke-privacy-btn'));
     expect(await screen.findByText('确认撤回隐私政策授权？')).toBeTruthy();

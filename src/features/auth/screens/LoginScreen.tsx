@@ -1,20 +1,22 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { zodResolver } from '@hookform/resolvers/zod';
-import React, { useMemo, useRef, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { z } from 'zod';
-import type { LoginResult } from '@/core/network/types';
-import { useAppRuntime, usePrivacyGate, useToast } from '@/core/runtime';
+import { loginResultSchema } from '@/core/auth/session-schemas';
+import { SocialAuthError, type SocialAuthProviderId } from '@/core/auth/social-auth';
+import { parseResponse, responseErrorMessage } from '@/core/network/response-validation';
+import type { LoginCredentials } from '@/core/network/types';
+import { appPerformanceMarks } from '@/core/observability/performance-marks';
+import { useAppRuntime, usePrivacyGate } from '@/core/runtime';
 import { useAppTheme } from '@/core/theme/theme-context';
-import { AppText, BottomSheetModal, Button, HStack, Screen, TextField, VStack } from '@/core/ui';
+import { AppText, Button, HStack, Screen, VStack } from '@/core/ui';
+import { LoginFields } from '../components/LoginFields';
+import { ResetPasswordSheet } from '../components/ResetPasswordSheet';
+import { SocialLoginButtons } from '../components/SocialLoginButtons';
 import { getDemoLoginCredentials } from '../demo-credentials';
-
-interface LoginFormValues {
-  username: string;
-  password: string;
-}
 
 export interface LoginScreenProps {
   onOpenRegister?: () => void;
@@ -30,18 +32,16 @@ export function LoginScreen({
   const { t } = useTranslation();
   const { identity, env, httpClient, authSessionStore, privacyGateStore } = useAppRuntime();
   const isPrivacyAccepted = usePrivacyGate((state) => state.phase === 'ready');
-  const toast = useToast();
   const { tokens } = useAppTheme();
-  const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [passwordVisible, setPasswordVisible] = useState(false);
-  const [focusedField, setFocusedField] = useState<'username' | 'password' | null>(null);
   const [consentChecked, setConsentChecked] = useState(isPrivacyAccepted);
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState<'password' | SocialAuthProviderId | null>(null);
   const [resetVisible, setResetVisible] = useState(false);
-  const [resetUsername, setResetUsername] = useState('');
-  const [resetNewPassword, setResetNewPassword] = useState('');
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [resetSubmitting, setResetSubmitting] = useState(false);
+
+  useEffect(() => {
+    appPerformanceMarks.mark('login-mounted');
+  }, []);
 
   const loginSchema = useMemo(
     () =>
@@ -53,12 +53,7 @@ export function LoginScreen({
   );
 
   // 原因：开启 mode: 'onChange' 提供输入期即时格式校验反馈，无需等到首次点击提交才提示格式不合法
-  const {
-    control,
-    handleSubmit,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<LoginFormValues>({
+  const { control, handleSubmit, setValue } = useForm<LoginCredentials>({
     resolver: zodResolver(loginSchema),
     mode: 'onChange',
     defaultValues: {
@@ -81,24 +76,40 @@ export function LoginScreen({
     });
   };
 
-  const onSubmit = handleSubmit(async (values) => {
+  // 密码提交、键盘回车和第三方授权共用同步锁，避免同一帧产生两次会话写入。
+  async function runLogin(
+    method: 'password' | SocialAuthProviderId,
+    run: () => Promise<unknown>,
+  ): Promise<void> {
+    if (inFlight.current) return;
     if (!effectiveConsent) {
       setServerError(t('auth.consentRequiredError'));
       return;
     }
-    if (privacyGateStore.getState().phase !== 'ready') {
-      privacyGateStore.getState().acceptPrivacyPolicy();
-    }
+    inFlight.current = true;
+    setPending(method);
     setServerError(null);
     try {
-      const result = await httpClient.post<LoginResult>('/auth/login', values, {
-        skipAuth: true,
-      });
-      await authSessionStore.getState().establishSession(result);
+      if (privacyGateStore.getState().phase !== 'ready') {
+        privacyGateStore.getState().acceptPrivacyPolicy();
+      }
+      await run();
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : String(err));
+      if (err instanceof SocialAuthError && err.code === 'SOCIAL_AUTH_CANCELLED') return;
+      setServerError(responseErrorMessage(err, t('auth.loginFailed')));
+    } finally {
+      inFlight.current = false;
+      setPending(null);
     }
-  });
+  }
+
+  const onSubmit = () =>
+    handleSubmit((values) =>
+      runLogin('password', async () => {
+        const body = await httpClient.post<unknown>('/auth/login', values, { skipAuth: true });
+        await authSessionStore.getState().establishSession(parseResponse(loginResultSchema, body));
+      }),
+    )();
 
   const demoCredentials = getDemoLoginCredentials();
 
@@ -108,36 +119,6 @@ export function LoginScreen({
     }
     setValue('username', demoCredentials.username, { shouldValidate: true });
     setValue('password', demoCredentials.password, { shouldValidate: true });
-  };
-
-  const handleResetPassword = async (): Promise<void> => {
-    const cleanUser = resetUsername.trim();
-    const cleanPass = resetNewPassword.trim();
-    if (cleanUser.length < 3) {
-      setResetError(t('auth.usernameMinError'));
-      return;
-    }
-    if (cleanPass.length < 6) {
-      setResetError(t('auth.resetNewPasswordMinError'));
-      return;
-    }
-    setResetError(null);
-    setResetSubmitting(true);
-    try {
-      await httpClient.post(
-        '/auth/reset-password',
-        { username: cleanUser, newPassword: cleanPass },
-        { skipAuth: true },
-      );
-      setResetVisible(false);
-      setResetNewPassword('');
-      setValue('username', cleanUser, { shouldValidate: true });
-      toast.show({ message: t('auth.resetSuccess'), tone: 'success' });
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : t('auth.resetFailed'));
-    } finally {
-      setResetSubmitting(false);
-    }
   };
 
   return (
@@ -179,136 +160,13 @@ export function LoginScreen({
               </HStack>
             ) : null}
 
-            <Controller
-              control={control}
-              name="username"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <VStack gap="xs">
-                  <View
-                    style={[
-                      styles.fieldRow,
-                      {
-                        backgroundColor: tokens.colors.surfaceMuted,
-                        borderColor: errors.username
-                          ? tokens.colors.danger
-                          : focusedField === 'username'
-                            ? tokens.colors.primary
-                            : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="person-outline"
-                      size={19}
-                      color={
-                        focusedField === 'username'
-                          ? tokens.colors.primary
-                          : tokens.colors.textSecondary
-                      }
-                    />
-                    <TextInput
-                      accessibilityLabel={t('auth.usernameLabel')}
-                      placeholder={t('auth.usernamePlaceholder')}
-                      placeholderTextColor={tokens.colors.textSecondary}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      returnKeyType="next"
-                      value={value}
-                      onFocus={() => setFocusedField('username')}
-                      onBlur={() => {
-                        setFocusedField((cur) => (cur === 'username' ? null : cur));
-                        onBlur();
-                      }}
-                      onChangeText={onChange}
-                      onSubmitEditing={() => passwordInputRef.current?.focus()}
-                      style={[styles.input, { color: tokens.colors.textPrimary }]}
-                    />
-                  </View>
-                  {errors.username?.message ? (
-                    <AppText variant="caption" tone="danger" style={styles.fieldError}>
-                      {errors.username.message}
-                    </AppText>
-                  ) : null}
-                </VStack>
-              )}
-            />
-
-            <Controller
-              control={control}
-              name="password"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <VStack gap="xs">
-                  <View
-                    style={[
-                      styles.fieldRow,
-                      {
-                        backgroundColor: tokens.colors.surfaceMuted,
-                        borderColor: errors.password
-                          ? tokens.colors.danger
-                          : focusedField === 'password'
-                            ? tokens.colors.primary
-                            : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="lock-closed-outline"
-                      size={19}
-                      color={
-                        focusedField === 'password'
-                          ? tokens.colors.primary
-                          : tokens.colors.textSecondary
-                      }
-                    />
-                    <TextInput
-                      ref={passwordInputRef}
-                      accessibilityLabel={t('auth.passwordLabel')}
-                      placeholder={t('auth.passwordPlaceholder')}
-                      placeholderTextColor={tokens.colors.textSecondary}
-                      secureTextEntry={!passwordVisible}
-                      autoCapitalize="none"
-                      returnKeyType="done"
-                      value={value}
-                      onFocus={() => setFocusedField('password')}
-                      onBlur={() => {
-                        setFocusedField((cur) => (cur === 'password' ? null : cur));
-                        onBlur();
-                      }}
-                      onChangeText={onChange}
-                      onSubmitEditing={() => {
-                        void onSubmit();
-                      }}
-                      style={[styles.input, { color: tokens.colors.textPrimary }]}
-                    />
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        passwordVisible ? t('auth.hidePassword') : t('auth.showPassword')
-                      }
-                      onPress={() => setPasswordVisible((prev) => !prev)}
-                      hitSlop={10}
-                      style={styles.eyeButton}
-                    >
-                      <Ionicons
-                        name={passwordVisible ? 'eye-off-outline' : 'eye-outline'}
-                        size={19}
-                        color={tokens.colors.textSecondary}
-                      />
-                    </Pressable>
-                  </View>
-                  {errors.password?.message ? (
-                    <AppText variant="caption" tone="danger" style={styles.fieldError}>
-                      {errors.password.message}
-                    </AppText>
-                  ) : null}
-                </VStack>
-              )}
-            />
+            <LoginFields control={control} onSubmit={onSubmit} />
 
             <View style={styles.submitWrap}>
               <Button
                 label={t('auth.submitButton')}
-                loading={isSubmitting}
+                loading={pending === 'password'}
+                disabled={pending !== null}
                 onPress={() => {
                   void onSubmit();
                 }}
@@ -335,7 +193,6 @@ export function LoginScreen({
                   testID="login-forgot-password"
                   accessibilityRole="button"
                   onPress={() => {
-                    setResetError(null);
                     setResetVisible(true);
                   }}
                   hitSlop={8}
@@ -361,6 +218,8 @@ export function LoginScreen({
                 </Pressable>
               ) : null}
             </HStack>
+
+            <SocialLoginButtons pending={pending} onSignIn={runLogin} />
           </VStack>
         </VStack>
 
@@ -398,43 +257,15 @@ export function LoginScreen({
         </HStack>
       </VStack>
 
-      <BottomSheetModal
-        visible={resetVisible}
-        title={t('auth.resetTitle')}
-        onClose={() => setResetVisible(false)}
-      >
-        <VStack gap="md">
-          {resetError ? (
-            <AppText variant="caption" tone="danger">
-              {resetError}
-            </AppText>
-          ) : null}
-          <TextField
-            testID="reset-username-input"
-            label={t('auth.usernameLabel')}
-            placeholder={t('auth.resetUsernamePlaceholder')}
-            autoCapitalize="none"
-            value={resetUsername}
-            onChangeText={setResetUsername}
-          />
-          <TextField
-            testID="reset-password-input"
-            label={t('auth.resetNewPasswordLabel')}
-            placeholder={t('auth.resetNewPasswordPlaceholder')}
-            secureTextEntry
-            value={resetNewPassword}
-            onChangeText={setResetNewPassword}
-          />
-          <Button
-            testID="reset-password-submit"
-            label={t('auth.resetSubmitButton')}
-            loading={resetSubmitting}
-            onPress={() => {
-              void handleResetPassword();
-            }}
-          />
-        </VStack>
-      </BottomSheetModal>
+      {resetVisible ? (
+        <ResetPasswordSheet
+          onClose={() => setResetVisible(false)}
+          onReset={(username) => {
+            setValue('username', username, { shouldValidate: true });
+            setResetVisible(false);
+          }}
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -471,26 +302,6 @@ const styles = StyleSheet.create({
   errorBanner: {
     paddingVertical: 10,
     paddingHorizontal: 12,
-  },
-  fieldRow: {
-    height: 52,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  input: {
-    flex: 1,
-    height: '100%',
-    fontSize: 16,
-  },
-  eyeButton: {
-    padding: 4,
-  },
-  fieldError: {
-    paddingHorizontal: 4,
   },
   submitWrap: {
     marginTop: 8,

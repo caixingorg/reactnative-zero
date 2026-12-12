@@ -5,6 +5,7 @@ import path from 'node:path';
 import { appIdentity } from '@root/app.identity';
 import { resolveExpoConfig } from '../../config/expo-config-resolver';
 import { getDemoLoginCredentials as getProdDemoCredentials } from '../../src/features/auth/demo-credentials.prod';
+import { createMockSocialAuthDrivers as createProdSocialAuthDrivers } from '../../src/features/auth/social-auth-mock.prod';
 
 interface MetroResolverConfig {
   resolver: {
@@ -37,6 +38,22 @@ describe('Production isolation, placeholder domain gate & Fastlane debug symbols
     jest.resetModules();
   });
 
+  it.each(['staging', 'production'])(
+    'limits only Zod internal locale re-exports in %s',
+    (variant) => {
+      process.env.APP_VARIANT = variant;
+      const { resolver } = require('../../metro.config.js') as MetroResolverConfig;
+      const localeDir = path.dirname(require.resolve('zod/v4/locales'));
+      for (const entry of ['index.js', 'index.cjs']) {
+        const filePath = path.join(localeDir, entry);
+        const context = { resolveRequest: () => ({ type: 'sourceFile', filePath }) };
+        const localized = resolver.resolveRequest(context, `../locales/${entry}`, 'android');
+        expect(localized.filePath).toBe(path.join(projectRoot, 'config/zod-locales.ts'));
+        expect(resolver.resolveRequest(context, 'zod/v4/locales', 'ios').filePath).toBe(filePath);
+      }
+    },
+  );
+
   it('Metro swaps demo-credentials.ts to demo-credentials.prod.ts under APP_VARIANT=production', () => {
     process.env.APP_VARIANT = 'production';
     jest.resetModules();
@@ -52,6 +69,16 @@ describe('Production isolation, placeholder domain gate & Fastlane debug symbols
     const resolved = metroConfig.resolver.resolveRequest(fakeContext, '../demo-credentials', 'ios');
     expect(resolved.filePath).toBe(prodCredsPath);
     expect(getProdDemoCredentials()).toBeNull();
+
+    const devSocialPath = path.resolve(projectRoot, 'src/features/auth/social-auth-mock.ts');
+    const prodSocialPath = path.resolve(projectRoot, 'src/features/auth/social-auth-mock.prod.ts');
+    const resolvedSocial = metroConfig.resolver.resolveRequest(
+      { resolveRequest: () => ({ type: 'sourceFile', filePath: devSocialPath }) },
+      '../social-auth-mock',
+      'ios',
+    );
+    expect(resolvedSocial.filePath).toBe(prodSocialPath);
+    expect(createProdSocialAuthDrivers()).toEqual({});
   });
 
   it('production stub and Shared Layer i18n resources contain zero password123 strings, and CONTEXT.md lists new stubs', () => {
@@ -64,6 +91,11 @@ describe('Production isolation, placeholder domain gate & Fastlane debug symbols
 
     expect(prodStubContent).not.toContain('password123');
     expect(i18nContent).not.toContain('password123');
+    const accountContent = fs.readFileSync(
+      path.resolve(projectRoot, 'src/shared/i18n/account-resources.ts'),
+      'utf8',
+    );
+    expect(accountContent).not.toContain('password123');
     if (fs.existsSync(contextPath)) {
       const contextContent = fs.readFileSync(contextPath, 'utf8');
       expect(contextContent).toContain('checkout-sandbox.prod.ts');

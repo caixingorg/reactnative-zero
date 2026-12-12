@@ -9,6 +9,8 @@ import React, { useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { z } from 'zod';
+import { authUserSchema } from '@/core/auth/session-schemas';
+import { parseResponse, responseErrorMessage } from '@/core/network/response-validation';
 import { useMediaCapability } from '@/core/capabilities/media';
 import { useAppRuntime, useToast } from '@/core/runtime';
 import { useAppTheme } from '@/core/theme/theme-context';
@@ -121,7 +123,7 @@ export function RegisterScreen({
 
   const submitForm = handleSubmit(async (values) => {
     try {
-      await httpClient.post(
+      const result = await httpClient.post<unknown>(
         '/auth/register',
         {
           username: values.phone,
@@ -130,12 +132,13 @@ export function RegisterScreen({
         },
         { skipAuth: true },
       );
+      parseResponse(authUserSchema, result);
       setSubmittedValues(values);
       onSubmitted?.(values);
       toast.show({ message: `注册成功，可使用手机号 ${values.phone} 登录`, tone: 'success' });
     } catch (err) {
       toast.show({
-        message: err instanceof Error ? err.message : '注册失败，请稍后重试',
+        message: responseErrorMessage(err, '注册失败，请稍后重试'),
         tone: 'danger',
       });
     }

@@ -30,3 +30,14 @@ describe('Seam: lightweight performance marks', () => {
     expect(() => createPerformanceMarks({ now: () => 5 }).mark('boot')).not.toThrow();
   });
 });
+
+it('keeps the first valid render duration separate from startup timestamps', () => {
+  const marks = createPerformanceMarks({ now: () => 100 });
+  marks.recordDuration('feed-render', NaN);
+  marks.recordDuration('feed-render', -1);
+  marks.recordDuration('feed-render', 23.6);
+  marks.recordDuration('feed-render', 90);
+  expect(marks.getDuration('feed-render')).toBe(24);
+  expect(marks.measure('feed-render')).toBeNull();
+  expect(marks.getMarks()).toEqual({});
+});

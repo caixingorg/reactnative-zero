@@ -5,7 +5,7 @@ import { AppRuntimeProvider } from '@/core/runtime';
 import { DiscoverScreen } from '@/features/discover';
 import { FeedDetailScreen } from '@/features/home';
 import { SettingsScreen } from '@/features/settings';
-import { WelcomeScreen } from '@/features/shell';
+import { WelcomeOverlayGate, WelcomeScreen } from '@/features/shell';
 import { createMockHttpTransport, type MockListRecord } from '@/shared';
 import { createTestRuntime } from '../helpers/create-test-runtime';
 import { TEST_RUNTIME_ENV } from '../helpers/test-env';
@@ -76,6 +76,22 @@ describe('Seam: WelcomeScreen and persisted onboarding preference', () => {
     await fireEvent.press(screen.getByTestId('welcome-skip-btn'));
     expect(skipped).toBe(1);
   });
+
+  it('shows WelcomeOverlayGate on every launch even if hasCompletedWelcome was already persisted', async () => {
+    const runtime = createRuntime();
+    runtime.preferencesStore.getState().completeWelcome();
+    expect(runtime.preferencesStore.getState().hasCompletedWelcome).toBe(true);
+
+    await render(
+      <AppRuntimeProvider runtime={runtime}>
+        <WelcomeOverlayGate />
+      </AppRuntimeProvider>,
+    );
+
+    expect(screen.getByTestId('welcome-skip-btn')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('welcome-skip-btn'));
+    expect(screen.queryByTestId('welcome-skip-btn')).toBeNull();
+  });
 });
 
 describe('Seam: Unified DetailTemplate on FeedDetailScreen and async paginated sub-tabs', () => {
@@ -83,11 +99,12 @@ describe('Seam: Unified DetailTemplate on FeedDetailScreen and async paginated s
     const runtime = createRuntime();
     await render(
       <AppRuntimeProvider runtime={runtime}>
-        <FeedDetailScreen itemId="feed-101" onBack={() => undefined} />
+        <FeedDetailScreen itemId="feed-1" onBack={() => undefined} />
       </AppRuntimeProvider>,
     );
 
     expect(await screen.findByTestId('detail-action-like')).toBeTruthy();
+    expect(screen.getByText('企业级移动端四层边界规范发布')).toBeTruthy();
     expect(screen.getByTestId('detail-action-favorite')).toBeTruthy();
     expect(screen.getByTestId('detail-action-share')).toBeTruthy();
   });

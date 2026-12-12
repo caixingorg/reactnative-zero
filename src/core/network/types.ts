@@ -43,6 +43,7 @@ export interface LoginResult {
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RawHttpRequest {
+  signal?: AbortSignal;
   url: string;
   method: HttpMethod;
   headers?: Record<string, string>;
@@ -78,6 +79,7 @@ export interface BackendAdapter {
 }
 
 export interface RequestConfig {
+  signal?: AbortSignal;
   headers?: Record<string, string>;
   params?: Record<string, unknown>;
   /** 设为 `true` 时不自动附加鉴权头，且不触发 401 刷新重放（适用于登录/公开接口）。 */

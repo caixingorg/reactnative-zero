@@ -98,10 +98,15 @@ export function GuardedRootStack(): React.JSX.Element {
 function PerformanceMarkers(): null {
   const segments = useSegments();
   const routePattern = segments.join('/');
+  const hydrated = useAuthSession((state) => state.status !== 'hydrating');
 
   useEffect(() => {
     appPerformanceMarks.mark('root-mounted');
   }, []);
+
+  useEffect(() => {
+    if (hydrated) appPerformanceMarks.mark('auth-hydrated');
+  }, [hydrated]);
 
   useEffect(() => {
     appPerformanceMarks.mark(`route:/${routePattern}`);
@@ -123,7 +128,7 @@ function RootDrawerBridge(): React.JSX.Element {
   );
 }
 
-// 原因：监听前台与冷启通知点击并严格校验站内路由白名单；若点击时隐私协议未同意或尚未登录，先暂存待跳转路径，待双门禁就绪后自动消费一次
+// 原因：同意隐私协议后才订阅和读取系统保留的冷启通知，未登录时暂存站内路径。
 export function NotificationNavigationBridge(): null {
   const { env, privacyGateStore, authSessionStore } = useAppRuntime();
   const notifications = useNotificationsCapability();
@@ -134,7 +139,8 @@ export function NotificationNavigationBridge(): null {
   const initialConsumedRef = useRef(false);
 
   useEffect(() => {
-    if (!notifications.enabled) {
+    if (!isPrivacyReady || !notifications.enabled) {
+      pendingRouteRef.current = null;
       return;
     }
     let active = true;
@@ -163,20 +169,27 @@ export function NotificationNavigationBridge(): null {
     });
 
     if (!initialConsumedRef.current) {
-      initialConsumedRef.current = true;
-      void notifications.getInitialNotificationResponse().then((initial) => {
-        if (!active || !initial) {
-          return;
-        }
-        handleTargetRoute(initial.route);
-      });
+      void notifications
+        .getInitialNotificationResponse()
+        .then((initial) => {
+          if (!active) {
+            return;
+          }
+          initialConsumedRef.current = true;
+          if (initial) {
+            handleTargetRoute(initial.route);
+          }
+        })
+        .catch(() => {
+          // 自定义通知驱动不可用时保留前台监听，避免未处理的 Promise 拒绝。
+        });
     }
 
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [authSessionStore, env.appVariant, notifications, privacyGateStore, router]);
+  }, [authSessionStore, env.appVariant, isPrivacyReady, notifications, privacyGateStore, router]);
 
   useEffect(() => {
     if (isPrivacyReady && authStatus === 'authenticated' && pendingRouteRef.current) {

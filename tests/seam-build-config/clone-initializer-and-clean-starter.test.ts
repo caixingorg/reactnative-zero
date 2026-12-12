@@ -44,6 +44,11 @@ function createProjectSandboxCopy(): string {
   const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rn-template-sandbox-'));
   const filesToCopy = [
     'app.identity.ts',
+    'LICENSE',
+    '.gitignore',
+    '.prettierrc',
+    'Gemfile',
+    'Gemfile.lock',
     'app.config.ts',
     'babel.config.js',
     'metro.config.js',
@@ -56,9 +61,23 @@ function createProjectSandboxCopy(): string {
     fs.copyFileSync(path.join(REPO_ROOT, relFile), path.join(sandboxDir, relFile));
   }
 
-  const dirsToCopy = ['config', 'scripts', 'src', 'tests', '.maestro', 'fastlane', '.github'];
+  const dirsToCopy = [
+    'config',
+    'assets/icons',
+    'modules/payment-alipay',
+    'modules/payment-wechat',
+    'scripts',
+    'src',
+    'tests',
+    '.maestro',
+    'fastlane',
+    '.github',
+  ];
   for (const relDir of dirsToCopy) {
-    fs.cpSync(path.join(REPO_ROOT, relDir), path.join(sandboxDir, relDir), { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, relDir), path.join(sandboxDir, relDir), {
+      recursive: true,
+      filter: (file) => !file.endsWith('.env'),
+    });
   }
 
   fs.symlinkSync(

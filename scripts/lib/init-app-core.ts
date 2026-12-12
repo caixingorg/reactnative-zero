@@ -169,7 +169,7 @@ export function parseInitCliArgs(argv: readonly string[]): ParsedInitCliArgs {
   return result;
 }
 
-function validateIdentityInputs(options: InitializeAppInstanceOptions): {
+export function validateIdentityInputs(options: InitializeAppInstanceOptions): {
   displayName: string;
   slug: string;
   iosBundleIdentifier: string;
@@ -608,6 +608,48 @@ export function createMockHttpTransport(): HttpTransportDriver {
       };
     }
 
+    if (req.url.endsWith('/auth/social-login') && req.method === 'POST') {
+      const body = (req.data ?? {}) as {
+        provider?: string;
+        authCode?: string;
+        idToken?: string;
+      };
+      const provider = body.provider ?? '';
+      const allowedProviders: Record<string, string> = {
+        apple: 'Apple 用户',
+        google: 'Google 用户',
+        x: 'X 用户',
+        wechat: '微信用户',
+      };
+      const displayName = allowedProviders[provider];
+      if (!displayName || (!body.authCode && !body.idToken)) {
+        return {
+          status: 200,
+          headers: {},
+          data: { code: 10009, message: '无效的第三方登录凭证', data: null },
+        };
+      }
+      return {
+        status: 200,
+        headers: {},
+        data: {
+          code: 0,
+          message: 'ok',
+          data: {
+            tokens: {
+              accessToken: \`mock-access-token-\${provider}\`,
+              refreshToken: \`mock-refresh-token-\${provider}\`,
+            },
+            user: {
+              id: \`mock-\${provider}-u1\`,
+              username: \`\${provider}-user\`,
+              displayName,
+            },
+          },
+        },
+      };
+    }
+
     if (req.url.endsWith('/auth/register') && req.method === 'POST') {
       const body = (req.data ?? {}) as {
         username?: string;
@@ -796,6 +838,7 @@ export function createMockHttpTransport(): HttpTransportDriver {
 
   // Update app-resources.ts with clean welcome copy while keeping auth & settings copy intact
   const cleanAppResources = `import type { TranslationBundleMap } from '@/core/i18n/resources';
+import { accountResources } from './account-resources';
 
 // 原因：派生应用级界面文案归属 Shared Layer，增删业务切片词条时无需改动 Template Core
 export const appTranslationResources: TranslationBundleMap = {
@@ -807,37 +850,7 @@ export const appTranslationResources: TranslationBundleMap = {
       profile: '我的',
       settings: '个人设置',
     },
-    auth: {
-      title: '账号登录',
-      subtitle: '请使用企业账号登录以继续访问',
-      welcomeSubtitle: '欢迎回来，请输入账号密码继续使用',
-      usernameLabel: '账号',
-      usernamePlaceholder: '请输入账号',
-      usernameMinError: '请输入至少 3 位账号',
-      passwordLabel: '密码',
-      passwordPlaceholder: '请输入密码',
-      passwordMinError: '请输入至少 6 位密码',
-      submitButton: '登录',
-      consentRequiredError: '请先阅读并勾选同意《用户协议》与《隐私政策》',
-      fillTestAccount: '填入测试账号',
-      forgotPassword: '忘记密码？',
-      registerLink: '注册新账号 →',
-      showPassword: '显示密码',
-      hidePassword: '隐藏密码',
-      consentCheckboxLabel: '同意用户协议与隐私政策',
-      consentPrefix: '我已阅读并同意',
-      userAgreementBook: '《用户协议》',
-      consentAnd: '和',
-      privacyPolicyBook: '《隐私政策》',
-      resetTitle: '找回 / 重置密码',
-      resetUsernamePlaceholder: '请输入已注册的账号或手机号',
-      resetNewPasswordLabel: '新密码',
-      resetNewPasswordPlaceholder: '请输入 6 位以上新密码',
-      resetNewPasswordMinError: '新密码长度至少为 6 位',
-      resetSubmitButton: '确认重置密码',
-      resetSuccess: '密码已重置，请使用新密码登录',
-      resetFailed: '重置失败，请稍后重试',
-    },
+    auth: accountResources['zh-CN'].auth,
     messages: {
       tabNotifications: '通知',
       tabInteractions: '互动',
@@ -883,24 +896,7 @@ export const appTranslationResources: TranslationBundleMap = {
       variantLabel: '构建变体',
       cleanWelcome: '演示切片已清理完毕，可在 src/features/ 下创建您的第一个业务切片。',
     },
-    settings: {
-      title: '个人设置',
-      appearanceTitle: '外观模式',
-      appearanceSystem: '跟随系统',
-      appearanceLight: '浅色',
-      appearanceDark: '深色',
-      languageTitle: '界面语言',
-      languageZh: '简体中文',
-      languageEn: 'English',
-      appInfoTitle: '应用信息',
-      variantLabel: '当前环境',
-      privacyPolicyLink: '隐私政策',
-      userAgreementLink: '用户协议',
-      openDevToolsButton: '打开开发者调试面板',
-      signOutButton: '退出登录',
-      signOutConfirmTitle: '确认退出登录？',
-      signOutConfirmDescription: '退出后将清除本机加密登录凭证与离线缓存快照，需重新登录方可使用。',
-    },
+    settings: accountResources['zh-CN'].settings,
   },
   'en-US': {
     tabs: {
@@ -910,37 +906,7 @@ export const appTranslationResources: TranslationBundleMap = {
       profile: 'Me',
       settings: 'Settings',
     },
-    auth: {
-      title: 'Sign In',
-      subtitle: 'Sign in with your enterprise account to continue',
-      welcomeSubtitle: 'Welcome back, enter your credentials to continue',
-      usernameLabel: 'Account',
-      usernamePlaceholder: 'Enter username',
-      usernameMinError: 'Username must be at least 3 characters',
-      passwordLabel: 'Password',
-      passwordPlaceholder: 'Enter password',
-      passwordMinError: 'Password must be at least 6 characters',
-      submitButton: 'Sign In',
-      consentRequiredError: 'Please read and accept the User Agreement and Privacy Policy first',
-      fillTestAccount: 'Fill Test Account',
-      forgotPassword: 'Forgot Password?',
-      registerLink: 'Create Account →',
-      showPassword: 'Show password',
-      hidePassword: 'Hide password',
-      consentCheckboxLabel: 'Agree to User Agreement and Privacy Policy',
-      consentPrefix: 'I have read and agree to the',
-      userAgreementBook: 'User Agreement',
-      consentAnd: 'and',
-      privacyPolicyBook: 'Privacy Policy',
-      resetTitle: 'Reset Password',
-      resetUsernamePlaceholder: 'Enter registered account or phone',
-      resetNewPasswordLabel: 'New Password',
-      resetNewPasswordPlaceholder: 'Enter at least 6 characters',
-      resetNewPasswordMinError: 'New password must be at least 6 characters',
-      resetSubmitButton: 'Confirm Password Reset',
-      resetSuccess: 'Password reset. Please sign in with your new password.',
-      resetFailed: 'Reset failed, please try again later',
-    },
+    auth: accountResources['en-US'].auth,
     messages: {
       tabNotifications: 'Alerts',
       tabInteractions: 'Activity',
@@ -987,25 +953,7 @@ export const appTranslationResources: TranslationBundleMap = {
       cleanWelcome:
         'Starter sample slices removed. Create your first feature slice in src/features/.',
     },
-    settings: {
-      title: 'Settings',
-      appearanceTitle: 'Appearance',
-      appearanceSystem: 'System',
-      appearanceLight: 'Light',
-      appearanceDark: 'Dark',
-      languageTitle: 'Language',
-      languageZh: '简体中文',
-      languageEn: 'English',
-      appInfoTitle: 'Application Info',
-      variantLabel: 'Active Variant',
-      privacyPolicyLink: 'Privacy Policy',
-      userAgreementLink: 'Terms of Use',
-      openDevToolsButton: 'Open DevTools Drawer',
-      signOutButton: 'Sign Out',
-      signOutConfirmTitle: 'Sign out of this account?',
-      signOutConfirmDescription:
-        'Local encrypted credentials and offline snapshots will be cleared immediately.',
-    },
+    settings: accountResources['en-US'].settings,
   },
 };
 `;

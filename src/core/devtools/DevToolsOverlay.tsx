@@ -37,6 +37,7 @@ function OpenDevToolsDrawerContent({
   const draftUrl = draftUrlOverride ?? effectiveApiBaseUrl;
 
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
+  const marks = appPerformanceMarks.getMarks();
   const recentLogs = [...logger.getRecentEntries()].slice(-15).reverse();
 
   const handleApplyUrl = (): void => {
@@ -97,7 +98,15 @@ function OpenDevToolsDrawerContent({
               {t('devtools.versionLabel')}: v{appVersion} ({Platform.OS} {String(Platform.Version)})
             </AppText>
             <AppText variant="caption" tone="secondary">
-              {t('devtools.startupLabel')}: {appPerformanceMarks.getMarks()['root-mounted'] ?? '—'}
+              {t('devtools.startupLabel')}: {marks['root-mounted'] ?? '—'}
+            </AppText>
+            <AppText variant="caption" tone="secondary">
+              {t('devtools.bootMilestones')}: {marks['auth-hydrated'] ?? '—'} /{' '}
+              {marks['welcome-layout'] ?? '—'} / {marks['welcome-dismissed'] ?? '—'} /{' '}
+              {marks['login-mounted'] ?? '—'} / {marks['feed-first-draw'] ?? '—'}
+            </AppText>
+            <AppText variant="caption" tone="secondary">
+              {t('devtools.feedRender')}: {appPerformanceMarks.getDuration('feed-render') ?? '—'}
             </AppText>
             <AppText variant="caption" tone="secondary">
               {t('devtools.networkLabel')}:{' '}

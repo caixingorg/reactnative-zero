@@ -1,0 +1,94 @@
+{
+  "legacyV1": {
+    "full": 201,
+    "clean": 175,
+    "core": 114,
+    "direct": 57
+  },
+  "lite": {
+    "required": [
+      "src/features/home/screens/HomeScreen.tsx",
+      "src/core/network/",
+      "package.json",
+      "pnpm-lock.yaml",
+      "README.md",
+      "tests/",
+      "LICENSE",
+      "src/app/index.tsx"
+    ],
+    "forbidden": [
+      "src/features/payment/",
+      "src/features/capabilities-lab/",
+      "scripts/init-app.ts",
+      "scripts/create-app.ts",
+      "scripts/generator/",
+      "scripts/mock-upload-server.ts",
+      "src/app/checkout.tsx",
+      "src/app/(auth)/login.tsx",
+      "src/app/(tabs)/index.tsx",
+      "src/features/settings/",
+      "src/core/capabilities/media/",
+      "src/core/capabilities/payment/",
+      "fastlane/",
+      ".github/workflows/",
+      "src/core/auth/",
+      "src/core/capabilities/"
+    ]
+  },
+  "standard": {
+    "required": [
+      "src/features/home/screens/HomeScreen.tsx",
+      "src/core/network/",
+      "package.json",
+      "pnpm-lock.yaml",
+      "README.md",
+      "tests/",
+      "LICENSE",
+      "src/app/(auth)/login.tsx",
+      "src/app/(tabs)/index.tsx",
+      "src/features/settings/",
+      "src/core/capabilities/media/"
+    ],
+    "forbidden": [
+      "src/features/payment/",
+      "src/features/capabilities-lab/",
+      "scripts/init-app.ts",
+      "scripts/create-app.ts",
+      "scripts/generator/",
+      "scripts/mock-upload-server.ts",
+      "src/app/checkout.tsx",
+      "src/core/capabilities/payment/",
+      "fastlane/",
+      ".github/workflows/"
+    ]
+  },
+  "enterprise": {
+    "required": [
+      "src/features/home/screens/HomeScreen.tsx",
+      "src/core/network/",
+      "package.json",
+      "pnpm-lock.yaml",
+      "README.md",
+      "tests/",
+      "LICENSE",
+      "src/app/(auth)/login.tsx",
+      "src/app/(tabs)/index.tsx",
+      "src/features/settings/",
+      "src/core/capabilities/media/",
+      "src/core/capabilities/payment/",
+      "fastlane/",
+      ".github/workflows/"
+    ],
+    "forbidden": [
+      "src/features/payment/",
+      "src/features/capabilities-lab/",
+      "scripts/init-app.ts",
+      "scripts/create-app.ts",
+      "scripts/generator/",
+      "scripts/mock-upload-server.ts",
+      "src/app/checkout.tsx",
+      "modules/payment-wechat/",
+      "modules/payment-alipay/"
+    ]
+  }
+}

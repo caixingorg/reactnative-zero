@@ -11,6 +11,7 @@ object WechatPayCallbackRegistry {
 
   @Volatile
   var api: IWXAPI? = null
+    private set
 
   @Volatile
   private var pendingPromise: Promise? = null

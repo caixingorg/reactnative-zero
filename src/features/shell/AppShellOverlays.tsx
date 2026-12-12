@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useBiometricsCapability } from '@/core/capabilities/biometrics';
+import { appPerformanceMarks } from '@/core/observability/performance-marks';
 import { useAppRuntime, useAuthSession, usePreferences, useToast } from '@/core/runtime';
 import { AppText, Button, DrawerHost, Screen, VStack } from '@/core/ui';
 import { DrawerMenu, type DrawerNavTarget } from './DrawerMenu';
@@ -63,35 +64,46 @@ export function AppDrawerShell({
 
 export function WelcomeOverlayGate(): React.JSX.Element | null {
   const { preferencesStore } = useAppRuntime();
-  const hasCompletedWelcome = usePreferences((state) => state.hasCompletedWelcome);
+  const [dismissedForLaunch, setDismissedForLaunch] = useState(false);
 
-  // 原因：欢迎页为纯静态引导且不初始化任何三方 SDK，首次冷启优先展示欢迎页，完成后进入登录页勾选同意协议
-  if (hasCompletedWelcome) {
+  // 原因：欢迎页为纯静态引导且不初始化任何三方 SDK；按每次冷启/重载会话展示，点击开始或跳过后在本轮运行期关闭
+  if (dismissedForLaunch) {
     return null;
   }
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.welcomeOverlay]}>
-      <WelcomeScreen onComplete={() => preferencesStore.getState().completeWelcome()} />
+      <WelcomeScreen
+        onComplete={() => {
+          appPerformanceMarks.mark('welcome-dismissed');
+          setDismissedForLaunch(true);
+          preferencesStore.getState().completeWelcome();
+        }}
+      />
     </View>
   );
 }
 
 export function BiometricLockOverlayGate(): React.JSX.Element | null {
-  const { authSessionStore, preferencesStore } = useAppRuntime();
-  const authStatus = useAuthSession((state) => state.status);
+  const sessionRevision = useAuthSession((state) =>
+    state.status === 'authenticated' ? state.getSessionRevision() : null,
+  );
   const biometricLockEnabled = usePreferences((state) => state.biometricLockEnabled);
+  if (sessionRevision === null || !biometricLockEnabled) {
+    return null;
+  }
+  // 按会话重新挂载，避免前一个账号的解锁状态或晚到的验证结果影响下一次登录。
+  return <BiometricLockOverlay key={sessionRevision} />;
+}
+
+function BiometricLockOverlay(): React.JSX.Element | null {
+  const { authSessionStore, preferencesStore } = useAppRuntime();
   const biometrics = useBiometricsCapability();
   const toast = useToast();
   const [unlockedForSession, setUnlockedForSession] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
-  if (
-    !biometrics.enabled ||
-    !biometricLockEnabled ||
-    authStatus !== 'authenticated' ||
-    unlockedForSession
-  ) {
+  if (!biometrics.enabled || unlockedForSession) {
     return null;
   }
 

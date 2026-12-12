@@ -32,19 +32,19 @@ export function FeedDetailScreen({ itemId, onBack }: FeedDetailScreenProps): Rea
   const [liked, setLiked] = useState(false);
   const [favorited, setFavorited] = useState(false);
 
-  const { data, error, isLoading, refetch } = useQuery({
+  const { data, error, isLoading, isPaused, refetch } = useQuery({
     queryKey: ['feed', 'detail', itemId],
-    queryFn: () => fetchFeedDetail(httpClient, itemId),
+    queryFn: ({ signal }) => fetchFeedDetail(httpClient, itemId, signal),
   });
 
-  if (isLoading || error || !data) {
+  if (!data) {
     return (
       <Screen
         edges={['top', 'bottom', 'left', 'right']}
         statusBarBackgroundColor={tokens.colors.surface}
       >
         <PageTemplate
-          status={isLoading ? 'loading' : 'error'}
+          status={isPaused ? 'offline' : isLoading ? 'loading' : 'error'}
           header={
             <AppHeader title={t('home.detailTitle')} showBack={Boolean(onBack)} onBack={onBack} />
           }

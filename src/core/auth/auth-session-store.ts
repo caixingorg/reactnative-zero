@@ -21,6 +21,8 @@ export interface AuthSessionState {
   hydrateSession: () => Promise<void>;
   establishSession: (result: LoginResult) => Promise<void>;
   updateTokens: (tokens: SessionTokens) => Promise<void>;
+  /** 进程内会话代次，登录或登出时立即变化，同一会话内的令牌刷新不变。 */
+  getSessionRevision: () => number;
   getAccessToken: () => Promise<string | null>;
   getRefreshToken: () => Promise<string | null>;
   clearSession: () => Promise<void>;
@@ -82,6 +84,30 @@ export function createAuthSessionStore(options: CreateAuthSessionStoreOptions): 
       : false);
 
   const sessionClearedListeners = new Set<() => void>();
+  let sessionRevision = 0;
+  let pendingWrites = Promise.resolve();
+
+  // 原生凭证写入不可取消。登出或换号必须等上一批写入全部结束，即使其中某项先失败。
+  function enqueueWrite(write: () => Promise<void>): Promise<void> {
+    const result = pendingWrites.then(write);
+    pendingWrites = result.catch(() => {});
+    return result;
+  }
+
+  async function saveCredentials(tokens: SessionTokens, user?: AuthUser): Promise<void> {
+    const writes = [
+      secretStorage.setSecret(ACCESS_TOKEN_SECRET_KEY, tokens.accessToken),
+      secretStorage.setSecret(REFRESH_TOKEN_SECRET_KEY, tokens.refreshToken),
+    ];
+    if (user) {
+      writes.push(secretStorage.setSecret(USER_PROFILE_SECRET_KEY, JSON.stringify(user)));
+    }
+    const results = await Promise.allSettled(writes);
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) {
+      throw failed.reason;
+    }
+  }
 
   function notifySessionCleared(): void {
     for (const listener of sessionClearedListeners) {
@@ -150,40 +176,35 @@ export function createAuthSessionStore(options: CreateAuthSessionStoreOptions): 
       }
     },
 
-    establishSession: async (result: LoginResult) => {
-      await Promise.all([
-        secretStorage.setSecret(ACCESS_TOKEN_SECRET_KEY, result.tokens.accessToken),
-        secretStorage.setSecret(REFRESH_TOKEN_SECRET_KEY, result.tokens.refreshToken),
-        secretStorage.setSecret(USER_PROFILE_SECRET_KEY, JSON.stringify(result.user)),
-      ]);
-      keyValueStorage?.setBoolean(INSTALL_SESSION_MARKER_KEY, true);
-      set({
-        status: 'authenticated',
-        user: result.user,
+    establishSession: (result: LoginResult) => {
+      sessionRevision += 1;
+      return enqueueWrite(async () => {
+        await saveCredentials(result.tokens, result.user);
+        keyValueStorage?.setBoolean(INSTALL_SESSION_MARKER_KEY, true);
+        set({ status: 'authenticated', user: result.user });
       });
     },
 
-    updateTokens: async (tokens: SessionTokens) => {
-      await Promise.all([
-        secretStorage.setSecret(ACCESS_TOKEN_SECRET_KEY, tokens.accessToken),
-        secretStorage.setSecret(REFRESH_TOKEN_SECRET_KEY, tokens.refreshToken),
-      ]);
-    },
+    updateTokens: (tokens: SessionTokens) => enqueueWrite(() => saveCredentials(tokens)),
 
-    getAccessToken: () => secretStorage.getSecret(ACCESS_TOKEN_SECRET_KEY),
+    getSessionRevision: () => sessionRevision,
 
-    getRefreshToken: () => secretStorage.getSecret(REFRESH_TOKEN_SECRET_KEY),
+    getAccessToken: () =>
+      pendingWrites.then(() => secretStorage.getSecret(ACCESS_TOKEN_SECRET_KEY)),
 
-    clearSession: async () => {
-      try {
-        await wipeSecretsBestEffort();
-      } finally {
-        set({
-          status: 'unauthenticated',
-          user: null,
-        });
-        notifySessionCleared();
-      }
+    getRefreshToken: () =>
+      pendingWrites.then(() => secretStorage.getSecret(REFRESH_TOKEN_SECRET_KEY)),
+
+    clearSession: () => {
+      sessionRevision += 1;
+      return enqueueWrite(async () => {
+        try {
+          await wipeSecretsBestEffort();
+        } finally {
+          set({ status: 'unauthenticated', user: null });
+          notifySessionCleared();
+        }
+      });
     },
 
     onSessionCleared: (listener: () => void) => {

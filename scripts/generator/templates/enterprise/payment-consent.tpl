@@ -1,0 +1,40 @@
+import {render,act} from '@testing-library/react-native';
+import {gate} from '@/core/runtime';
+import {getPaymentOptions} from '@/core/capabilities/payment/integration';
+import {Payments,payment} from '@/shared/Payments';
+jest.mock('@/core/capabilities/payment/integration',()=>({getPaymentOptions:jest.fn()}));
+
+const importCalls=jest.mocked(getPaymentOptions).mock.calls.length;
+it('creates a fresh payment service only with consent and disposes it on withdrawal',async()=>{
+ expect(importCalls).toBe(0);
+ const factory=jest.mocked(getPaymentOptions).mockReturnValue({verifier:{verifyCheckoutOrder:async()=>({status:'failed'})}});
+ expect(factory).not.toHaveBeenCalled();
+ const blocked=await render(<Payments/>);
+ expect(factory).not.toHaveBeenCalled();
+ await blocked.unmount();
+ gate.getState().acceptPrivacyPolicy();
+ const view=await render(<Payments/>);
+ expect(factory).toHaveBeenCalledTimes(1);
+ const first=payment;
+ if(!first)throw Error('Missing service');
+ const dispose=jest.spyOn(first,'dispose');
+ await act(async()=>gate.getState().resetPrivacyConsent());
+ expect(payment).toBeUndefined();
+ expect(dispose).toHaveBeenCalledTimes(1);
+ await view.unmount();
+ expect(dispose).toHaveBeenCalledTimes(1);
+ gate.getState().acceptPrivacyPolicy();
+ const next=await render(<Payments/>);
+ expect(payment).toBeDefined();
+ expect(payment).not.toBe(first);
+ const second=payment;
+ await act(async()=>{
+ gate.getState().resetPrivacyConsent();
+ expect(payment).toBeUndefined();
+ gate.getState().acceptPrivacyPolicy();
+ });
+ expect(payment).toBeDefined();
+ expect(payment).not.toBe(second);
+ await next.unmount();
+ expect(payment).toBeUndefined();
+});
