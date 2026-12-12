@@ -38,6 +38,8 @@ export function createPaymentService(options: CreatePaymentServiceOptions): Paym
   const now = options.now ?? (() => Date.now());
   const recoveryListeners = new Set<(outcome: PaymentOutcome) => void>();
   const concurrencyLock = createPaymentConcurrencyLock();
+  // dispose 之后，旧初始化任务不能唤醒下一个驱动或覆盖新的初始化状态。
+  let lifecycle = 0;
   let driversInitialized = false;
   let initPromise: Promise<void> | null = null;
 
@@ -90,17 +92,20 @@ export function createPaymentService(options: CreatePaymentServiceOptions): Paym
     if (initPromise) {
       return initPromise;
     }
+    const started = lifecycle;
     initPromise = (async () => {
       for (const driver of checkout.listDrivers()) {
         if (driver.initialize) {
           await driver.initialize();
+          if (started !== lifecycle) return;
         }
       }
       await billing.initialize();
+      if (started !== lifecycle) return;
       driversInitialized = true;
       emitEvent({ type: 'drivers_initialized' });
     })().finally(() => {
-      initPromise = null;
+      if (started === lifecycle) initPromise = null;
     });
 
     return initPromise;
@@ -187,6 +192,7 @@ export function createPaymentService(options: CreatePaymentServiceOptions): Paym
     },
 
     dispose(): void {
+      lifecycle++;
       driversInitialized = false;
       initPromise = null;
       recoveryListeners.clear();

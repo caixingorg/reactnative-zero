@@ -6,6 +6,9 @@
  */
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { z } from 'zod';
+import { nonBlankString, pageSchema, parsePage } from '@/core/network/response-validation';
+import type { PageStatus } from '@/core/ui';
 import { useAppRuntime } from '@/core/runtime';
 
 export interface MockListRecord {
@@ -247,16 +250,34 @@ export function buildMockChannelPage(
   };
 }
 
+const channelPageSchema = pageSchema(
+  z.object({
+    id: nonBlankString,
+    title: z.string(),
+    tag: z.string(),
+    summary: z.string(),
+    meta: z.string(),
+    unread: z.boolean().optional(),
+    rank: z.int().positive().optional(),
+  }),
+);
+
 // 原因：所有演示频道统一经由 httpClient 发起请求，与首页推荐保持唯一数据链路（共享鉴权头、离线检测、DevTools 抓包与生产空桩隔离）
 export function useMockPaginatedFeed(channelKey: string) {
   const { httpClient } = useAppRuntime();
   const query = useInfiniteQuery({
     queryKey: ['channel-feed', channelKey],
     initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      httpClient.get<MockChannelPagePayload>(`/channels/${encodeURIComponent(channelKey)}/items`, {
-        params: { page: pageParam },
-      }),
+    queryFn: async ({ pageParam, signal }) => {
+      const body = await httpClient.get<unknown>(
+        `/channels/${encodeURIComponent(channelKey)}/items`,
+        {
+          params: { page: pageParam },
+          signal,
+        },
+      );
+      return parsePage(channelPageSchema, body, pageParam);
+    },
     getNextPageParam: (lastPage) => lastPage.nextPage ?? undefined,
   });
 
@@ -265,8 +286,16 @@ export function useMockPaginatedFeed(channelKey: string) {
     [query.data],
   );
 
+  const emptyStatus: PageStatus = query.isPaused
+    ? 'offline'
+    : query.isLoading
+      ? 'loading'
+      : query.error
+        ? 'error'
+        : 'empty';
   return {
     items,
+    emptyStatus,
     isLoading: query.isLoading,
     isRefetching: query.isRefetching,
     hasNextPage: Boolean(query.hasNextPage),

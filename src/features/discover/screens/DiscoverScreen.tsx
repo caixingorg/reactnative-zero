@@ -51,14 +51,7 @@ function DiscoverSubTab({
   const feed = useMockPaginatedFeed(tabKey);
   const { refetch, fetchNextPage } = feed;
 
-  const status: PageStatus =
-    feed.isLoading && feed.items.length === 0
-      ? 'loading'
-      : feed.error && feed.items.length === 0
-        ? 'error'
-        : feed.items.length === 0
-          ? 'empty'
-          : 'ready';
+  const status: PageStatus = feed.items.length > 0 ? 'ready' : feed.emptyStatus;
 
   const listHeader = useMemo(() => {
     if (tabKey === 'categories') {

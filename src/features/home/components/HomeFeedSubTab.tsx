@@ -78,14 +78,7 @@ export function HomeFeedSubTab({
     [feed.items, publishedItems],
   );
 
-  const status: PageStatus =
-    feed.isLoading && combinedItems.length === 0
-      ? 'loading'
-      : feed.error && combinedItems.length === 0
-        ? 'error'
-        : combinedItems.length === 0
-          ? 'empty'
-          : 'ready';
+  const status: PageStatus = combinedItems.length > 0 ? 'ready' : feed.emptyStatus;
 
   const listHeader = useMemo(
     () =>

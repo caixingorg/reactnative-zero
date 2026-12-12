@@ -56,6 +56,19 @@ export interface CapabilityFlags {
   mediaCompression?: boolean;
 }
 
+export type SocialAuthProviderId = 'apple' | 'google' | 'x' | 'wechat';
+
+export interface SocialAuthFlags {
+  /** iOS Sign in with Apple（App Store 4.8：启用任意第三方登录时 iOS 端须同步提供）。 */
+  apple?: boolean;
+  /** Google OAuth 2.0 / One Tap 登录。 */
+  google?: boolean;
+  /** X（原 Twitter）OAuth 2.0 + PKCE 登录。 */
+  x?: boolean;
+  /** 微信开放平台移动应用登录。 */
+  wechat?: boolean;
+}
+
 export interface BrandThemeSeed {
   /** 亮色模式主品牌色（Hex）。 */
   primaryLight: string;
@@ -89,6 +102,8 @@ export interface AppIdentity {
   compliance: ComplianceFlags;
   /** 9 大原生能力声明开关，与构建期清单裁剪同源。 */
   capabilities: CapabilityFlags;
+  /** 第三方社交登录渠道开关（按国内外市场按需开启；实际渲染还受平台及已注入驱动约束）。 */
+  socialAuth?: SocialAuthFlags;
 }
 
 export interface RuntimePublicEnv {

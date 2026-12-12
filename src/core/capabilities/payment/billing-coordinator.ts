@@ -37,6 +37,7 @@ export function createStoreBillingCoordinator(
   const concurrencyLock = deps.concurrencyLock ?? createPaymentConcurrencyLock();
   let driver: StoreBillingDriver | undefined;
   let unsubscribeUnfinished: (() => void) | null = null;
+  let lifecycle = 0;
   let initialized = false;
   let initPromise: Promise<void> | null = null;
 
@@ -104,6 +105,7 @@ export function createStoreBillingCoordinator(
 
   return {
     setDriver(nextDriver: StoreBillingDriver): void {
+      lifecycle++;
       if (unsubscribeUnfinished) {
         unsubscribeUnfinished();
         unsubscribeUnfinished = null;
@@ -126,9 +128,10 @@ export function createStoreBillingCoordinator(
       }
 
       const activeDriver = driver;
+      const started = lifecycle;
       initPromise = (async () => {
         await activeDriver.initialize();
-        if (driver !== activeDriver) {
+        if (started !== lifecycle || driver !== activeDriver) {
           return;
         }
         if (unsubscribeUnfinished) {
@@ -152,7 +155,7 @@ export function createStoreBillingCoordinator(
         });
         initialized = true;
       })().finally(() => {
-        initPromise = null;
+        if (started === lifecycle) initPromise = null;
       });
 
       return initPromise;
@@ -292,6 +295,7 @@ export function createStoreBillingCoordinator(
     },
 
     dispose(): void {
+      lifecycle++;
       if (unsubscribeUnfinished) {
         unsubscribeUnfinished();
         unsubscribeUnfinished = null;

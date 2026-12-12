@@ -189,9 +189,7 @@ export function SecureHybridWebView({
 
   const openExternalSafely = (targetUrl: string): void => {
     if (!isSafeExternalHttpUrl(targetUrl)) {
-      logger.warn('Blocked unsafe external URL scheme from opening in system browser', {
-        targetUrl,
-      });
+      logger.warn('Blocked unsafe external URL scheme from opening in system browser');
       return;
     }
     void Linking.openURL(targetUrl);

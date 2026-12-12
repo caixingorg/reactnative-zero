@@ -91,6 +91,28 @@ REACT_NATIVE_PACKAGER_HOSTNAME=localhost pnpm ios
 
 真机调试请关闭代理的 TUN 模式，或把 `REACT_NATIVE_PACKAGER_HOSTNAME` 设为本机的局域网 IP。
 
+### 生成独立应用
+
+在本仓库完成 `pnpm install --frozen-lockfile` 后，使用 pnpm 9.15.9 执行 `pnpm create-app`。无参数时进入交互模式。以下示例可用于非交互环境，先预览，核对后去掉 `--dry-run` 再执行。
+
+```sh
+pnpm create-app --preset lite --output ../my-app --name "My App" --slug my-app --bundle-id com.acme.myapp --dry-run
+```
+
+生成器只写入尚不存在的目录。上级目录必须已存在，路径使用 ASCII 字符。每次只生成一个应用，包含自己的源码、公开配置、锁文件和使用说明。生成结束后进入新目录执行 `pnpm install --frozen-lockfile` 和 `pnpm ios` 或 `pnpm android`。先改 `src/features/home/screens/HomeScreen.tsx`。品牌配置位于 `app.identity.ts`。无需保留模板仓库。
+
+| 预设       | 首屏及能力                                               | 可选调整示例                          |
+| ---------- | -------------------------------------------------------- | ------------------------------------- |
+| lite       | 隐私同意后进入单首页，内存缓存和本地存储                 | `--add media,upload,iap`              |
+| standard   | 首页、我的、登录、注册、设置、离线缓存和设备能力         | `--remove media,biometrics,webview`   |
+| enterprise | 沿用双 Tab，增加支付协调器、版本策略、服务适配和交付工具 | `--remove location,audio-video,music` |
+
+`pnpm create-app --help` 查看所有选项。三档按能力逐级包含，真实支付、社交登录、监控和签名都要自行接入。环境变量只放公开值。通过 `--api-url`、`--privacy-url`、`--terms-url` 提供地址，或修改应用的 `config/env`。生产构建会拒绝示例域名和明文地址。保留原有 `init-app`、`--clean-starter` 用于克隆后原地初始化。
+
+iPhone 真机签名时，如果 Xcode 提示当前个人团队不支持 Push Notifications，可在新测试目录生成 Standard 或 Enterprise 时加 `--remove notifications`。这会同时移除通知入口、依赖和推送权限。需要验证通知时，使用支持推送的团队和包含通知的工程。
+
+维护者可用 `pnpm verify:generated lite quick` 验证单个工程，或执行 `pnpm verify:generated all full` 逐个冻结安装、检查、双端导出并生成原生工程。使用 `android` 或 `ios` 替换 `full` 可追加对应平台的本地调试构建。运行这些命令需要匹配的本机构建工具。硬件权限、商户及真实服务需在接入后另行验收。
+
 ### 2.1 标准初始化流程
 
 ```bash

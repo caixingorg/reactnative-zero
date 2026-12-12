@@ -65,8 +65,23 @@ interface MockAccount {
   displayName: string;
 }
 
-// 原因：将本地开发 Mock 数据源收敛为标准边缘传输驱动，使业务切片保持 100% 纯净真实接口调用而无需散落环境判断分支
-export function createMockHttpTransport(): HttpTransportDriver {
+const PERF_PAGE_SIZE = 25;
+const PERF_PAGE_COUNT = 20;
+
+function performanceItem(index: number): MockFeedRecord {
+  const template = MOCK_PAGE_1[index % MOCK_PAGE_1.length]!;
+  return {
+    ...template,
+    id: `perf-${index}`,
+    title: `#${index} · ${template.title}`,
+    coverUrl: `https://picsum.photos/seed/rn-perf-${index}/200/200`,
+  };
+}
+
+// 仅在本地 Mock 网关内生成固定的 20 页样本。逐页构造，避免预先分配 500 条记录干扰启动内存。
+export function createMockHttpTransport({
+  performanceFeed = process.env.EXPO_PUBLIC_PERF_FEED === 'true',
+} = {}): HttpTransportDriver {
   const accounts = new Map<string, MockAccount>([
     [
       'admin',
@@ -108,6 +123,48 @@ export function createMockHttpTransport(): HttpTransportDriver {
         status: 200,
         headers: {},
         data: { code: 10002, message: '测试账号为 admin，密码为 password123', data: null },
+      };
+    }
+
+    if (req.url.endsWith('/auth/social-login') && req.method === 'POST') {
+      const body = (req.data ?? {}) as {
+        provider?: string;
+        authCode?: string;
+        idToken?: string;
+      };
+      const provider = body.provider ?? '';
+      const allowedProviders: Record<string, string> = {
+        apple: 'Apple 用户',
+        google: 'Google 用户',
+        x: 'X 用户',
+        wechat: '微信用户',
+      };
+      const displayName = allowedProviders[provider];
+      if (!displayName || (!body.authCode && !body.idToken)) {
+        return {
+          status: 200,
+          headers: {},
+          data: { code: 10009, message: '无效的第三方登录凭证', data: null },
+        };
+      }
+      return {
+        status: 200,
+        headers: {},
+        data: {
+          code: 0,
+          message: 'ok',
+          data: {
+            tokens: {
+              accessToken: `mock-access-token-${provider}`,
+              refreshToken: `mock-refresh-token-${provider}`,
+            },
+            user: {
+              id: `mock-${provider}-u1`,
+              username: `${provider}-user`,
+              displayName,
+            },
+          },
+        },
       };
     }
 
@@ -246,6 +303,19 @@ export function createMockHttpTransport(): HttpTransportDriver {
 
     if (req.url.endsWith('/feed') && req.method === 'GET') {
       const page = Number(req.params?.page ?? 1);
+      if (performanceFeed) {
+        if (!Number.isSafeInteger(page) || page < 1 || page > PERF_PAGE_COUNT) {
+          return { status: 404, headers: {}, data: null };
+        }
+        const items = Array.from({ length: PERF_PAGE_SIZE }, (_, i) =>
+          performanceItem((page - 1) * PERF_PAGE_SIZE + i + 1),
+        );
+        return {
+          status: 200,
+          headers: {},
+          data: { code: 0, data: { items, nextPage: page < PERF_PAGE_COUNT ? page + 1 : null } },
+        };
+      }
       return {
         status: 200,
         headers: {},
@@ -262,7 +332,12 @@ export function createMockHttpTransport(): HttpTransportDriver {
     if (req.url.includes('/feed/') && req.method === 'GET') {
       const itemId = req.url.split('/').pop() ?? '';
       const all = [...MOCK_PAGE_1, ...MOCK_PAGE_2];
-      const found = all.find((item) => item.id === itemId) ?? MOCK_PAGE_1[0]!;
+      const index = Number(/^perf-([1-9]\d*)$/.exec(itemId)?.[1]);
+      const found =
+        performanceFeed && index <= PERF_PAGE_COUNT * PERF_PAGE_SIZE
+          ? performanceItem(index)
+          : all.find((item) => item.id === itemId);
+      if (!found) return { status: 404, headers: {}, data: null };
       return {
         status: 200,
         headers: {},

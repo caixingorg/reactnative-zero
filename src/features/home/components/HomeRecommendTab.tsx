@@ -10,6 +10,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { AppApiError } from '@/core/network/types';
+import { appPerformanceMarks } from '@/core/observability/performance-marks';
 import { useAppRuntime, useConnectivity } from '@/core/runtime';
 import { useAppTheme } from '@/core/theme/theme-context';
 import {
@@ -111,7 +112,7 @@ export function HomeRecommendTab({
     queryKey: ['feed', 'list'],
     meta: { persistOffline: true },
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => fetchFeedPage(httpClient, pageParam),
+    queryFn: ({ pageParam, signal }) => fetchFeedPage(httpClient, pageParam, signal),
     getNextPageParam: (lastPage) => lastPage.nextPage ?? undefined,
   });
 
@@ -214,6 +215,12 @@ export function HomeRecommendTab({
 
         <FlashList
           ref={listRef}
+          onLoad={({ elapsedTimeInMs }) => {
+            if (items.length > 0) {
+              appPerformanceMarks.mark('feed-first-draw');
+              appPerformanceMarks.recordDuration('feed-render', elapsedTimeInMs);
+            }
+          }}
           data={items}
           keyExtractor={extractFeedId}
           refreshing={isRefetching}

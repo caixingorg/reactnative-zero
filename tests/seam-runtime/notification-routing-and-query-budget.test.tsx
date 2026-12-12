@@ -48,6 +48,11 @@ describe('Notification tap routing & offline query hydration byte budget (Ticket
   it('navigates immediately on foreground tap when ready, and queues cold-start tap until Privacy Gate + auth pass', async () => {
     let listener: ((payload: NotificationTapPayload) => void) | null = null;
     const unsubscribe = jest.fn();
+    const getInitialNotificationResponse = jest.fn(async () => ({
+      notificationId: 'cold-1',
+      route: '/settings',
+      data: { route: '/settings' },
+    }));
 
     const runtime = createTestRuntime({
       env: {
@@ -69,11 +74,7 @@ describe('Notification tap routing & offline query hydration byte budget (Ticket
               listener = handler;
               return unsubscribe;
             },
-            getInitialNotificationResponse: async () => ({
-              notificationId: 'cold-1',
-              route: '/settings',
-              data: { route: '/settings' },
-            }),
+            getInitialNotificationResponse,
           },
         },
       },
@@ -90,10 +91,16 @@ describe('Notification tap routing & offline query hydration byte budget (Ticket
       await Promise.resolve();
     });
     expect(mockPush).not.toHaveBeenCalled();
+    expect(listener).toBeNull();
+    expect(getInitialNotificationResponse).not.toHaveBeenCalled();
 
-    // Grant privacy consent + establish auth session -> queued cold-start route executes once
+    // Read the retained response after consent, and defer navigation until login.
     await act(async () => {
       runtime.privacyGateStore.getState().acceptPrivacyPolicy();
+    });
+    expect(getInitialNotificationResponse).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    await act(async () => {
       await runtime.authSessionStore.getState().establishSession({
         tokens: { accessToken: 'tok', refreshToken: 'ref' },
         user: { id: 'u-1', username: 'tester', displayName: 'Tester' },
@@ -120,9 +127,19 @@ describe('Notification tap routing & offline query hydration byte budget (Ticket
     expect(mockPush).toHaveBeenLastCalledWith('/search');
 
     await act(async () => {
-      await unmount();
+      runtime.privacyGateStore.getState().resetPrivacyConsent();
     });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      listener?.({ route: '/settings', data: {} });
+      runtime.privacyGateStore.getState().acceptPrivacyPolicy();
+    });
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(getInitialNotificationResponse).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await unmount();
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 
   it('bounds persisted offline query snapshots to maxTotalBytes on write and discards oversized snapshots on cold-start restore', async () => {

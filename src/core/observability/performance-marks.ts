@@ -10,6 +10,9 @@ export interface PerformanceMarks {
   mark(name: string): number;
   /** 返回从 `from` 标记到现在（或到 `to` 标记）的耗时；起点不存在时返回 null */
   measure(from: string, to?: string): number | null;
+  /** 外部组件上报的耗时，不能与从模块加载算起的时间点相减。 */
+  recordDuration(name: string, ms: number): void;
+  getDuration(name: string): number | undefined;
   getMarks(): Readonly<Record<string, number>>;
 }
 
@@ -57,7 +60,18 @@ export function createPerformanceMarks(
     return end === undefined ? null : end - start;
   }
 
-  return { mark, measure, getMarks: () => Object.fromEntries(marks) };
+  const durations = new Map<string, number>();
+  function recordDuration(name: string, ms: number): void {
+    if (Number.isFinite(ms) && ms >= 0 && !durations.has(name)) durations.set(name, Math.round(ms));
+  }
+
+  return {
+    mark,
+    measure,
+    recordDuration,
+    getDuration: (name) => durations.get(name),
+    getMarks: () => Object.fromEntries(marks),
+  };
 }
 
 // 原因：进程级单例，模块首次被导入时即可开始计时，不依赖运行时容器创建；标记只在内存中，开发抽屉读取展示

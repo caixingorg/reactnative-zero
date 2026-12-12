@@ -71,6 +71,7 @@ export function createConnectivityStore(monitor: NetworkMonitorDriver): Connecti
       if (activeUnsubscribe) {
         return activeUnsubscribe;
       }
+      set({ isOnline: monitor.getInitialOnline() });
       const unsub = monitor.subscribe((online) => {
         set({ isOnline: online });
       });

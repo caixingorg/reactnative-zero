@@ -6,6 +6,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { appPerformanceMarks } from '@/core/observability/performance-marks';
 import { useAppRuntime } from '@/core/runtime';
 import { useAppTheme } from '@/core/theme/theme-context';
 import { AppText, Button, HStack, Screen, VStack } from '@/core/ui';
@@ -69,6 +70,9 @@ export function WelcomeScreen({ onComplete }: WelcomeScreenProps): React.JSX.Ele
           </AppText>
           <Pressable
             testID="welcome-skip-btn"
+            onLayout={() => {
+              appPerformanceMarks.mark('welcome-layout');
+            }}
             accessibilityRole="button"
             onPress={onComplete}
             hitSlop={10}

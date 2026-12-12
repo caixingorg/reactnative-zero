@@ -32,4 +32,10 @@ export const appIdentity: AppIdentity = {
     backgroundAudio: false,
     mediaCompression: true,
   },
+  socialAuth: {
+    apple: true,
+    google: true,
+    x: true,
+    wechat: true,
+  },
 };

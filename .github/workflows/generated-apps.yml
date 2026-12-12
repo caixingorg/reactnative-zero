@@ -1,0 +1,65 @@
+name: Generated apps
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      native:
+        type: boolean
+        default: false
+        description: Compile Android and iOS debug targets
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lite, standard, enterprise, iap, payment, minimal, music, portal]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:generated "${{ matrix.target }}" full
+  android:
+    if: github.event_name == 'workflow_dispatch' && inputs.native
+    needs: isolated
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lite, standard, enterprise]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:generated "${{ matrix.target }}" android
+  ios:
+    if: github.event_name == 'workflow_dispatch' && inputs.native
+    needs: isolated
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lite, standard, enterprise]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:generated "${{ matrix.target }}" ios

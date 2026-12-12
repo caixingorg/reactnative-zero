@@ -70,6 +70,8 @@ export const coreTranslationResources: TranslationBundleMap = {
       diagnosticsTitle: '环境诊断概览',
       variantLabel: '构建变体',
       versionLabel: '应用与系统版本',
+      bootMilestones: 'JS 起点至会话恢复 / 欢迎页布局 / 关闭引导 / 登录页挂载 / 列表首绘（毫秒）',
+      feedRender: 'FlashList 首批绘制耗时（毫秒）',
       startupLabel: '启动到根布局挂载（毫秒）',
       networkLabel: '网络状态',
       networkOnline: '在线',
@@ -157,6 +159,9 @@ export const coreTranslationResources: TranslationBundleMap = {
       diagnosticsTitle: 'Runtime Diagnostics',
       variantLabel: 'App Variant',
       versionLabel: 'App & OS Version',
+      bootMilestones:
+        'From JS start to session / welcome layout / dismissal / login / feed draw (ms)',
+      feedRender: 'FlashList initial draw duration (ms)',
       startupLabel: 'Startup to root layout mounted (ms)',
       networkLabel: 'Connectivity',
       networkOnline: 'Online',

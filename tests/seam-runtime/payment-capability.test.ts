@@ -1102,3 +1102,57 @@ describe('Payment Capability Module (seam-runtime)', () => {
     payment.dispose();
   });
 });
+it.each(['checkout', 'billing'])(
+  'stops pending %s initialization after disposal',
+  async (stage) => {
+    const subscribed = jest.fn();
+    const billing = createMockBillingDriver({ onSubscribeUnfinished: subscribed });
+    const checkout = createMockCheckoutDriver({ driverId: 'delayed' });
+    let resume!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const driver = stage === 'checkout' ? checkout : billing;
+    jest.spyOn(driver, 'initialize').mockImplementationOnce(() => pending);
+    const events: PaymentEvent[] = [];
+    const service = createPaymentService({
+      keyValueStorage: createMemoryKeyValueStorage(),
+      verifier: { verifyCheckoutOrder: async () => ({ status: 'failed' }) },
+      checkoutDrivers: stage === 'checkout' ? [checkout] : [],
+      billingDriver: billing,
+      onEvent: (event) => events.push(event),
+    });
+    const old = service.initializeDrivers();
+    service.dispose();
+    resume();
+    await old;
+    expect(subscribed).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.type === 'drivers_initialized')).toHaveLength(0);
+    await service.initializeDrivers();
+    expect(subscribed).toHaveBeenCalledTimes(1);
+    expect(events.filter((event) => event.type === 'drivers_initialized')).toHaveLength(1);
+    service.dispose();
+  },
+);
+it('does not replace an active subscription when an older initialization resolves late', async () => {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const subscribe = jest.fn();
+  const billing = createMockBillingDriver({ onSubscribeUnfinished: subscribe });
+  jest.spyOn(billing, 'initialize').mockImplementationOnce(() => pending);
+  const service = createPaymentService({
+    keyValueStorage: createMemoryKeyValueStorage(),
+    verifier: { verifyCheckoutOrder: async () => ({ status: 'failed' }) },
+    billingDriver: billing,
+  });
+  const old = service.initializeDrivers();
+  service.dispose();
+  await service.initializeDrivers();
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  resume();
+  await old;
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  service.dispose();
+});

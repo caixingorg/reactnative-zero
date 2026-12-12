@@ -107,14 +107,7 @@ const MessagesSubTab = memo(function MessagesSubTab({
   const readItemIds = useMessagesUnreadStore((state) => state.readItemIds);
   const markItemRead = useMessagesUnreadStore((state) => state.markItemRead);
 
-  const status: PageStatus =
-    feed.isLoading && feed.items.length === 0
-      ? 'loading'
-      : feed.error && feed.items.length === 0
-        ? 'error'
-        : feed.items.length === 0
-          ? 'empty'
-          : 'ready';
+  const status: PageStatus = feed.items.length > 0 ? 'ready' : feed.emptyStatus;
 
   const handleTestNotification = useCallback(async (): Promise<void> => {
     const result = await notifications.scheduleLocalNotificationWithPermission(

@@ -1,4 +1,19 @@
 import { QueryClient } from '@tanstack/react-query';
+import { AppApiError } from './types';
+
+// 仅补偿一次短暂的传输失败。鉴权重放由 HttpClient 负责，不能再次触发刷新。
+function isTransientQueryError(error: unknown): boolean {
+  if (
+    !(error instanceof AppApiError) ||
+    error.kind === 'unauthorized' ||
+    error.code === 'ERR_CANCELED'
+  ) {
+    return false;
+  }
+  const status = error.httpStatus;
+  if (status === undefined) return error.kind === 'network';
+  return status === 408 || status === 429 || (status >= 500 && status < 600);
+}
 
 export interface CreateAppQueryClientOptions {
   staleTimeMs?: number;
@@ -13,7 +28,10 @@ export function createAppQueryClient(options: CreateAppQueryClientOptions = {}):
       queries: {
         staleTime: options.staleTimeMs ?? 30_000,
         gcTime: options.gcTimeMs ?? 5 * 60_000,
-        retry: options.retry ?? 1,
+        networkMode: 'online',
+        refetchOnReconnect: ({ state }) =>
+          state.error === null || isTransientQueryError(state.error),
+        retry: options.retry ?? ((count, error) => count === 0 && isTransientQueryError(error)),
         refetchOnWindowFocus: false,
       },
       mutations: {
