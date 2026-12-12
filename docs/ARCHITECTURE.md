@@ -174,6 +174,15 @@ flowchart LR
   Env -->|"APP_VARIANT"| Metro --> ProdStubs
 ```
 
+生产构建中，`metro.config.js` 将以下开发模块替换为同目录下的生产实现。
+
+- `src/core/devtools/DevToolsOverlay.tsx` → `DevToolsOverlay.prod.tsx`
+- `src/core/devtools/devtools-store.ts` → `devtools-store.prod.ts`
+- `src/shared/mock/mock-http-transport.ts` → `mock-http-transport.prod.ts`
+- `src/features/payment/checkout-sandbox.ts` → `checkout-sandbox.prod.ts`
+- `src/features/auth/demo-credentials.ts` → `demo-credentials.prod.ts`
+- `src/features/auth/social-auth-mock.ts` → `social-auth-mock.prod.ts`
+
 ---
 
 ## 3. 全模块职责矩阵（Module Inventory）

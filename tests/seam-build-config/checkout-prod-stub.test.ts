@@ -118,8 +118,8 @@ describe('Checkout production stub isolation (Ticket 02)', () => {
     expect(stubSource).not.toContain('opendocs.alipay.com');
   });
 
-  it('CONTEXT.md build-time production stub inventory lists checkout-sandbox.ts -> checkout-sandbox.prod.ts', () => {
-    const contextDoc = fs.readFileSync(path.resolve(projectRoot, 'CONTEXT.md'), 'utf8');
+  it('docs/ARCHITECTURE.md build-time production stub inventory lists checkout-sandbox.ts -> checkout-sandbox.prod.ts', () => {
+    const contextDoc = fs.readFileSync(path.resolve(projectRoot, 'docs/ARCHITECTURE.md'), 'utf8');
     expect(contextDoc).toContain(
       '`src/features/payment/checkout-sandbox.ts` → `checkout-sandbox.prod.ts`',
     );

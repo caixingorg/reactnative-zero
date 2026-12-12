@@ -20,8 +20,20 @@ export async function verifyGeneratedApp(dir: string, mode = 'full') {
     CI: '1',
     EXPO_OFFLINE: '1',
   };
+  // pnpm/action-setup installs the CLI in its own node_modules/.bin.
+  // Nested variant checks also need that directory, never the template's binaries.
+  const home = env.PNPM_HOME;
+  const externalHome =
+    home &&
+    path.isAbsolute(home) &&
+    fs.existsSync(path.join(home, 'pnpm')) &&
+    !fs.realpathSync(home).startsWith(sourceRoot + path.sep)
+      ? home
+      : undefined;
   env.PATH = env.PATH?.split(path.delimiter)
-    .filter((entry: string) => !entry.split(path.sep).includes('node_modules'))
+    .filter(
+      (entry: string) => entry === externalHome || !entry.split(path.sep).includes('node_modules'),
+    )
     .join(path.delimiter);
   for (const key of Object.keys(env))
     if (
@@ -42,11 +54,8 @@ export async function verifyGeneratedApp(dir: string, mode = 'full') {
       maxBuffer: 32 * 1024 * 1024,
       timeout: 900000,
     });
-    if (
-      proc.error ||
-      proc.status === null ||
-      (expectFailure ? proc.status === 0 : proc.status !== 0)
-    ) {
+    if (proc.error) throw Error(command + ' failed: ' + proc.error.message);
+    if (proc.status === null || (expectFailure ? proc.status === 0 : proc.status !== 0)) {
       const excerpt = (proc.stdout + '\n' + proc.stderr)
         .replace(/https?:\/\/\S+/g, '[url]')
         .slice(-2200);
