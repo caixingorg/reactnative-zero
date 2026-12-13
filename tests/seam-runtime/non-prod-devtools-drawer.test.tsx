@@ -213,21 +213,35 @@ describe('Seam 1: Non-production In-App DevTools drawer & strict production stri
     expect(screen.queryByText('开发者调试面板')).toBeNull();
   });
 
-  it('physically redirects DevToolsOverlay and mock-http-transport to zero-payload stubs via metro.config.js ONLY when APP_VARIANT=production', () => {
-    const repoRoot = path.resolve(__dirname, '../..');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const metroConfig = require('@root/metro.config.js') as {
+  // Metro 在加载时固定缓存键与裁剪规则，每次构建都需要加载独立配置。
+  function loadMetro(variant: 'staging' | 'production') {
+    type MetroConfig = {
+      cacheVersion: string;
       resolver: {
         resolveRequest: (
-          ctx: {
-            resolveRequest: (_c: unknown, mod: string) => { type: string; filePath: string };
-          },
+          ctx: { resolveRequest: (_c: unknown, mod: string) => { type: string; filePath: string } },
           moduleName: string,
           platform: string,
         ) => { type: string; filePath: string };
       };
     };
+    const previous = process.env.APP_VARIANT;
+    try {
+      process.env.APP_VARIANT = variant;
+      let config!: MetroConfig;
+      jest.isolateModules(() => {
+        config = jest.requireActual<MetroConfig>('@root/metro.config.js');
+      });
+      expect(config.cacheVersion).toBe('variant-' + variant);
+      return config;
+    } finally {
+      if (previous === undefined) delete process.env.APP_VARIANT;
+      else process.env.APP_VARIANT = previous;
+    }
+  }
 
+  it('physically redirects DevToolsOverlay and mock-http-transport to zero-payload stubs via metro.config.js ONLY when APP_VARIANT=production', () => {
+    const repoRoot = path.resolve(__dirname, '../..');
     const devToolsRealPath = path.resolve(repoRoot, 'src/core/devtools/DevToolsOverlay.tsx');
     const devToolsStubPath = path.resolve(repoRoot, 'src/core/devtools/DevToolsOverlay.prod.tsx');
     const devToolsStoreRealPath = path.resolve(repoRoot, 'src/core/devtools/devtools-store.ts');
@@ -249,62 +263,37 @@ describe('Seam 1: Non-production In-App DevTools drawer & strict production stri
       }),
     };
 
-    const prevVariant = process.env.APP_VARIANT;
-    try {
-      process.env.APP_VARIANT = 'staging';
-      expect(
-        metroConfig.resolver.resolveRequest(fakeContext, '../devtools/DevToolsOverlay', 'ios')
-          .filePath,
-      ).toBe(devToolsRealPath);
-      expect(
-        metroConfig.resolver.resolveRequest(fakeContext, '../devtools/devtools-store', 'ios')
-          .filePath,
-      ).toBe(devToolsStoreRealPath);
+    const staging = loadMetro('staging');
+    expect(
+      staging.resolver.resolveRequest(fakeContext, '../devtools/DevToolsOverlay', 'ios').filePath,
+    ).toBe(devToolsRealPath);
+    expect(
+      staging.resolver.resolveRequest(fakeContext, '../devtools/devtools-store', 'ios').filePath,
+    ).toBe(devToolsStoreRealPath);
 
-      process.env.APP_VARIANT = 'production';
-      expect(
-        metroConfig.resolver.resolveRequest(fakeContext, '../devtools/DevToolsOverlay', 'ios')
-          .filePath,
-      ).toBe(devToolsStubPath);
-      expect(
-        metroConfig.resolver.resolveRequest(fakeContext, '../devtools/devtools-store', 'ios')
-          .filePath,
-      ).toBe(devToolsStoreStubPath);
-      expect(
-        metroConfig.resolver.resolveRequest(fakeContext, './mock/mock-http-transport', 'android')
-          .filePath,
-      ).toBe(demoStubPath);
-    } finally {
-      if (prevVariant === undefined) {
-        delete process.env.APP_VARIANT;
-      } else {
-        process.env.APP_VARIANT = prevVariant;
-      }
-    }
+    const metroConfig = loadMetro('production');
+    expect(
+      metroConfig.resolver.resolveRequest(fakeContext, '../devtools/DevToolsOverlay', 'ios')
+        .filePath,
+    ).toBe(devToolsStubPath);
+    expect(
+      metroConfig.resolver.resolveRequest(fakeContext, '../devtools/devtools-store', 'ios')
+        .filePath,
+    ).toBe(devToolsStoreStubPath);
+    expect(
+      metroConfig.resolver.resolveRequest(fakeContext, './mock/mock-http-transport', 'android')
+        .filePath,
+    ).toBe(demoStubPath);
   });
 
   it('throws immediately during production bundling if a required .prod stub file is missing instead of silently shipping debug code', () => {
     const repoRoot = path.resolve(__dirname, '../..');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('node:fs') as typeof import('node:fs');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const metroConfig = require('@root/metro.config.js') as {
-      resolver: {
-        resolveRequest: (
-          ctx: {
-            resolveRequest: (_c: unknown, mod: string) => { type: string; filePath: string };
-          },
-          moduleName: string,
-          platform: string,
-        ) => { type: string; filePath: string };
-      };
-    };
-
     const devToolsRealPath = path.resolve(repoRoot, 'src/core/devtools/DevToolsOverlay.tsx');
+    const metroConfig = loadMetro('production');
     const existsSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(false);
-    const prevVariant = process.env.APP_VARIANT;
     try {
-      process.env.APP_VARIANT = 'production';
       expect(() =>
         metroConfig.resolver.resolveRequest(
           {
@@ -315,11 +304,6 @@ describe('Seam 1: Non-production In-App DevTools drawer & strict production stri
         ),
       ).toThrow(/Missing production stub file/);
     } finally {
-      if (prevVariant === undefined) {
-        delete process.env.APP_VARIANT;
-      } else {
-        process.env.APP_VARIANT = prevVariant;
-      }
       existsSpy.mockRestore();
     }
   });

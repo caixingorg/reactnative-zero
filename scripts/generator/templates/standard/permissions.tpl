@@ -29,3 +29,26 @@ it('requires consent, supports cancellation and opens settings only by confirmat
  expect(mapExpoPermissionResponse({granted:false,status})).toBe(expected);
  expect(mapExpoPermissionResponse({granted:false,status:'denied',canAskAgain:false})).toBe('denied_blocked');
 });
+
+it('holds the next rationale until OS completion and continues after rejection', async () => {
+ const rationale = {title:'camera',description:'test'};
+ const failed=Error('OS failure');
+ let reject!: (error: Error)=>void;
+ const pending = new Promise<never>((_,fail)=>{reject=fail});
+ const requestOsPermission = jest.fn(()=>pending);
+ const {coordinator,promptStore}=createPermissionCoordinator({
+   requirePermissionRationale:true, getBlockedStrings:()=>rationale,
+   overrideDriver:{getStatus:async()=>'undetermined',requestOsPermission,openSystemSettings:jest.fn()},
+ });
+ const first=coordinator.requestPermissionWithRationale({kind:'camera',rationale});
+ const next=coordinator.requestPermissionWithRationale({kind:'location',rationale:{...rationale,title:'location'}});
+ await waitFor(()=>expect(promptStore.getState().activePrompt?.title).toBe('camera'));
+ promptStore.getState().confirmPrompt();
+ await waitFor(()=>expect(requestOsPermission).toHaveBeenCalledTimes(1));
+ expect(promptStore.getState().activePrompt).toBeNull();
+ reject(failed);
+ await expect(first).rejects.toBe(failed);
+ await waitFor(()=>expect(promptStore.getState().activePrompt?.title).toBe('location'));
+ promptStore.getState().cancelPrompt();
+ expect(await next).toMatchObject({cancelledByRationale:true});
+});

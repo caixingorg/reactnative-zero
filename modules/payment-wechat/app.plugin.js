@@ -25,20 +25,27 @@ import expo.modules.paymentwechat.WechatPayCallbackRegistry
 class WXPayEntryActivity : Activity(), IWXAPIEventHandler {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    WechatPayCallbackRegistry.api?.handleIntent(intent, this)
+    dispatchOrFinish(intent)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    WechatPayCallbackRegistry.api?.handleIntent(intent, this)
+    dispatchOrFinish(intent)
   }
 
-  override fun onReq(req: BaseReq) {}
+  private fun dispatchOrFinish(intent: Intent) {
+    if (WechatPayCallbackRegistry.api?.handleIntent(intent, this) != true) finish()
+  }
+
+  override fun onReq(req: BaseReq) { finish() }
 
   override fun onResp(resp: BaseResp) {
-    WechatPayCallbackRegistry.resolveResp(resp)
-    finish()
+    try {
+      WechatPayCallbackRegistry.resolveResp(resp)
+    } finally {
+      finish()
+    }
   }
 }
 `;

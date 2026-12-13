@@ -2,6 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 
+const { resolveActiveVariant } = require('./config/resolve-active-variant');
+const activeVariant = resolveActiveVariant(process.env);
 const projectRoot = __dirname;
 const config = getDefaultConfig(projectRoot);
 const upstreamResolveRequest = config.resolver.resolveRequest;
@@ -39,7 +41,7 @@ const PRODUCTION_MODULE_REPLACEMENTS = new Map([
 ]);
 
 // 原因：将 APP_VARIANT 纳入 Metro 缓存版本键，防止跨变体（如 staging 切 production）打包时命中旧的模块解析缓存
-config.cacheVersion = `variant-${process.env.APP_VARIANT ?? 'development'}`;
+config.cacheVersion = `variant-${activeVariant}`;
 
 // 原因：按显式 APP_VARIANT（与 app.config.ts 同源，不依赖 NODE_ENV）在打包阶段将非生产调试抽屉与演示网关替换为空桩，既保留 staging release 包的联调能力，又从 production 包物理剔除调试代码
 config.resolver.resolveRequest = (context, moduleName, platform) => {
@@ -57,7 +59,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
 
   if (
-    process.env.APP_VARIANT === 'production' &&
+    activeVariant === 'production' &&
     resolution.type === 'sourceFile' &&
     PRODUCTION_MODULE_REPLACEMENTS.has(resolution.filePath)
   ) {

@@ -15,6 +15,6 @@ android {
 }
 
 dependencies {
-  // 原因：遵循微信开放平台官方规范，从 Maven Central 引入最新 Android OpenSDK，绝不提交闭源二进制进仓库
-  implementation 'com.tencent.mm.opensdk:wechat-sdk-android:6.8.40'
+  // 宿主生成的 WXPayEntryActivity 直接实现 OpenSDK 接口，需要编译期可见。
+  api 'com.tencent.mm.opensdk:wechat-sdk-android:6.8.40'
 }

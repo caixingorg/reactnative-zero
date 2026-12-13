@@ -11,6 +11,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 concurrency:
   group: e2e-maestro-${{ github.ref }}
   cancel-in-progress: true
@@ -61,7 +64,13 @@ jobs:
       - name: Run Maestro E2E suite
         env:
           MAESTRO_APP_ID: com.enterprise.rntemplate.dev
-        run: maestro test "${{ github.event.inputs.flow || '.maestro/smoke.yaml' }}" --debug-output .maestro-artifacts
+          MAESTRO_FLOW: ${{ github.event.inputs.flow || '.maestro/smoke.yaml' }}
+        shell: bash
+        run: |
+          case "$MAESTRO_FLOW" in *$'\n'*|*$'\r'*) exit 2 ;; esac
+          git ls-files -- .maestro/smoke.yaml '.maestro/flows/*.yaml' | grep -Fqx -- "$MAESTRO_FLOW" || exit 2
+          test -f "$MAESTRO_FLOW" && test ! -L "$MAESTRO_FLOW" || exit 2
+          maestro test "$MAESTRO_FLOW" --debug-output .maestro-artifacts
 
       - name: Upload Maestro failure artifacts
         if: failure()

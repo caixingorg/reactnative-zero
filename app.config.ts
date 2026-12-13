@@ -42,12 +42,10 @@ function loadVariantEnvFile(variant: string): Record<string, string> {
 }
 
 export default (_context: ConfigContext): ExpoConfig => {
-  const activeVariant = process.env.APP_VARIANT ?? 'development';
-  if (!['development', 'staging', 'production'].includes(activeVariant)) {
-    throw new Error(
-      `未知的 APP_VARIANT: ${activeVariant}（仅支持 development、staging、production）`,
-    );
-  }
+  const { resolveActiveVariant } = require('./config/resolve-active-variant') as {
+    resolveActiveVariant: (env: NodeJS.ProcessEnv) => string;
+  };
+  const activeVariant = resolveActiveVariant(process.env);
   const variantFileEnv = loadVariantEnvFile(activeVariant);
 
   const mergedEnv: Record<string, string | undefined> = {

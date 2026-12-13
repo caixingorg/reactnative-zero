@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, render, screen, userEvent } from '@testing-library/react-native';
+import { createPermissionCoordinator } from '@/core/permissions/permission-coordinator';
+import { act, waitFor, render, screen, userEvent } from '@testing-library/react-native';
 import { appIdentity } from '@root/app.identity';
 import { CameraCaptureModal, createCameraCapability } from '@/core/capabilities/camera';
 import { createFilesCapability, type FilesCapabilityDriver } from '@/core/capabilities/files';
@@ -286,4 +287,102 @@ describe('Seam 1: Permission Rationale coordinator & Media/Files Capability Modu
     expect(uri).toBe('file:///cache/large-export.bin');
     expect(writtenFiles.get('large-export.bin')?.length).toBe(100_000);
   });
+});
+
+it('queues the next status probe behind a pending OS request', async () => {
+  const rationale = { title: 'camera', description: 'access' };
+  let finish!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const getStatus = jest.fn(async () => 'undetermined' as const);
+  const requestOsPermission = jest.fn(async () => {
+    await hold;
+    return 'granted' as const;
+  });
+  const { coordinator } = createPermissionCoordinator({
+    requirePermissionRationale: false,
+    getBlockedStrings: () => rationale,
+    overrideDriver: { getStatus, requestOsPermission, openSystemSettings: jest.fn() },
+  });
+  const first = coordinator.requestPermissionWithRationale({ kind: 'camera', rationale });
+  const next = coordinator.requestPermissionWithRationale({ kind: 'location', rationale });
+  await waitFor(() => expect(requestOsPermission).toHaveBeenCalled());
+  expect(getStatus).toHaveBeenCalledTimes(1);
+  finish();
+  await Promise.all([first, next]);
+  expect(requestOsPermission).toHaveBeenCalledTimes(2);
+});
+
+it('holds the next rationale until OS completion and continues after rejection', async () => {
+  const rationale = { title: 'camera', description: 'test' };
+  const failed = Error('OS failure');
+  let reject!: (error: Error) => void;
+  const pending = new Promise<never>((_, fail) => {
+    reject = fail;
+  });
+  const requestOsPermission = jest.fn(() => pending);
+  const { coordinator, promptStore } = createPermissionCoordinator({
+    requirePermissionRationale: true,
+    getBlockedStrings: () => rationale,
+    overrideDriver: {
+      getStatus: async () => 'undetermined',
+      requestOsPermission,
+      openSystemSettings: jest.fn(),
+    },
+  });
+  const first = coordinator.requestPermissionWithRationale({ kind: 'camera', rationale });
+  const next = coordinator.requestPermissionWithRationale({
+    kind: 'location',
+    rationale: { ...rationale, title: 'location' },
+  });
+  await waitFor(() => expect(promptStore.getState().activePrompt?.title).toBe('camera'));
+  promptStore.getState().confirmPrompt();
+  await waitFor(() => expect(requestOsPermission).toHaveBeenCalledTimes(1));
+  expect(promptStore.getState().activePrompt).toBeNull();
+  reject(failed);
+  await expect(first).rejects.toBe(failed);
+  await waitFor(() => expect(promptStore.getState().activePrompt?.title).toBe('location'));
+  promptStore.getState().cancelPrompt();
+  expect(await next).toMatchObject({ cancelledByRationale: true });
+});
+
+it('rechecks the same permission at the queue head without blocking other coordinators', async () => {
+  const rationale = { title: 'camera', description: 'access' };
+  const spec = { kind: 'camera' as const, rationale };
+  let grant!: () => void;
+  const pending = new Promise<void>((done) => {
+    grant = done;
+  });
+  let granted = false;
+  const requestOsPermission = jest.fn(async () => {
+    await pending;
+    granted = true;
+    return 'granted' as const;
+  });
+  const options = { requirePermissionRationale: false, getBlockedStrings: () => rationale };
+  const { coordinator } = createPermissionCoordinator({
+    ...options,
+    overrideDriver: {
+      getStatus: async () => (granted ? 'granted' : 'undetermined'),
+      requestOsPermission,
+      openSystemSettings: jest.fn(),
+    },
+  });
+  const other = createPermissionCoordinator({
+    ...options,
+    overrideDriver: {
+      getStatus: async () => 'granted',
+      requestOsPermission: jest.fn(),
+      openSystemSettings: jest.fn(),
+    },
+  });
+  const first = coordinator.requestPermissionWithRationale(spec);
+  const next = coordinator.requestPermissionWithRationale(spec);
+  await expect(other.coordinator.requestPermissionWithRationale(spec)).resolves.toMatchObject({
+    granted: true,
+  });
+  grant();
+  expect((await Promise.all([first, next])).every((result) => result.granted)).toBe(true);
+  expect(requestOsPermission).toHaveBeenCalledTimes(1);
 });

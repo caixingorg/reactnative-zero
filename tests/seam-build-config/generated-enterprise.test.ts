@@ -24,3 +24,20 @@ it('keeps native payment sources under version control while ignoring generated 
       ).toBe(true);
   }
 });
+
+it('wires recovery after driver activation only for authenticated WeChat projects', () => {
+  const payments = (drivers: string[]) =>
+    plannedFixture('enterprise', drivers)
+      .files.find((f) => f.path === 'src/shared/Payments.tsx')
+      ?.content.toString();
+  expect(payments(['wechat-pay'])).toContain('recoverPendingSessions');
+  expect(payments([])).not.toContain('recoverPendingSessions');
+  const { files } = plannedFixture('enterprise', ['wechat-pay']);
+  const gradle = files.find((f) => f.path === 'modules/payment-wechat/android/build.gradle');
+  expect(gradle?.content.toString()).toContain("api 'com.tencent.mm.opensdk:wechat-sdk-android:");
+  const kotlin = files
+    .find((f) => f.path === 'modules/payment-wechat/app.plugin.js')!
+    .content.toString();
+  expect(kotlin.match(/dispatchOrFinish\(intent\)/g)).toHaveLength(2);
+  expect(kotlin).toContain('handleIntent(intent, this) != true');
+});

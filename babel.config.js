@@ -1,7 +1,8 @@
 // 原因：Expo Router 与 Reanimated v4 需要通过 babel-preset-expo 统一编译，避免手动重复挂载 worklets 插件
 module.exports = function (api) {
   // 原因：缓存键必须包含变体，否则切换 APP_VARIANT 后 Babel 会复用上一变体的转译结果，导致 console 去除状态串扰
-  const isProduction = api.cache.using(() => process.env.APP_VARIANT === 'production');
+  const { resolveActiveVariant } = require('./config/resolve-active-variant');
+  const isProduction = api.cache.using(() => resolveActiveVariant(process.env) === 'production');
 
   return {
     presets: ['babel-preset-expo'],

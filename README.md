@@ -436,7 +436,7 @@ const granted = await permissionCoordinator.requestPermissionWithRationale({
 
 - **压缩**：最长边缩到 1600 像素以内（小图不放大），统一重新编码为 JPEG（HEIC 也会转成 JPEG），质量默认 0.8。重新编码不会带上原图的 EXIF（含 GPS 位置），但这一点依赖原生编码器，**需要在真机上核验**。
 - **上传**：multipart 单文件，带进度、可取消。只在网络错误和 5xx 时重试（最多 3 次，指数退避），4xx 和用户取消不重试。鉴权与 401 刷新复用 `httpClient.executeAuthorized`，与普通请求共用同一把单飞刷新锁。
-- **不包含**：分片与断点续传、上传队列、App 退到后台后继续上传、视频转码。
+- **分片上传**可单独使用 `useUploadCapability().tusUploader`。断点按账号和文件隔离，退出登录会清除断点。升级前无法判断账号归属的旧断点不再复用，未完成的上传需要重新开始。直接创建 `createTusResumableUploader` 的多账号应用应传入 `getSession` 与 `subscribeSession`，未传入时使用无账号模式。
 - **换成你自己的后端或对象存储**：通过 `capabilities.uploadDriver` 注入自己的 `UploadDriver`；默认驱动把文件 POST 到 `${API 基地址}/uploads`。
 
 **本地联调（没有真实后端时）**：
@@ -478,7 +478,7 @@ EXPO_PUBLIC_API_BASE_URL=http://localhost:8787 pnpm android --device
 本底座将启动拆分为两个严格阶段：
 
 1. **第一阶段（未同意隐私前）**：首次冷启动先展示纯静态欢迎引导页（不初始化三方 SDK），随后进入登录页由用户勾选同意《用户协议》与《隐私政策》后登录；若已登录老用户遇到隐私协议升版，则由 `Stack.Protected` 自动拦截至隐私协议重签页。在用户明确同意前保持零设备标识读取（连默认语言都只读静态配置 `defaultLanguage` 而不调系统 Locale 原生接口），同时在 `AndroidManifest.xml` 中自动通过 `tools:node="remove"` 剥离 Firebase、极光、友盟、Sentry 等常见 AAR 的 `ContentProvider` 抢跑自启动。
-2. **第二阶段（用户点击“同意”后）**：自动按序触发 `deferredInitializers` 钩子。
+2. **第二阶段（用户点击“同意”后）**：自动按序触发 `deferredInitializers` 钩子。失败后，应用可显式调用 `runtime.privacyGateStore.getState().ensurePhase2Initialized()` 重试失败项。已完成或仍在执行的钩子不会重复运行。提供 `suspend` 的埋点及错误上报委托会在撤回后停用，再次同意后重新初始化。
 
 **接入 Sentry / 友盟 / 极光推送等 SDK 的标准写法（在 `src/app/_layout.tsx` 中注册）：**
 

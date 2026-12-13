@@ -1,9 +1,11 @@
 import React from 'react';
 import { BackHandler, Platform, Text } from 'react-native';
-import { render, screen, userEvent } from '@testing-library/react-native';
+import { createPrivacyGateStore } from '@/core/bootstrap/privacy-gate-store';
+import { render, waitFor, screen, userEvent } from '@testing-library/react-native';
 import { appIdentity } from '@root/app.identity';
 import { PrivacyGateView } from '@/core/bootstrap/PrivacyGateView';
 import {
+  createObservabilitySuite,
   installGlobalErrorHandlers,
   type GlobalErrorUtilsLike,
   type GlobalJsErrorHandler,
@@ -384,4 +386,157 @@ describe('Seam 1: Two-phase Privacy Gate bootstrap & global ErrorBoundary observ
     uninstall();
     expect(activeGlobalHandler).toBe(previousHandler);
   });
+});
+
+it('reactivates analytics after consent returns', async () => {
+  let live = false;
+  const received: string[] = [];
+  const initialize = jest.fn(() => {
+    live = true;
+  });
+  const suite = createObservabilitySuite({
+    analytics: {
+      initialize,
+      suspend() {
+        live = false;
+      },
+      trackEvent(name) {
+        if (live) received.push(name);
+      },
+    },
+  });
+  await suite.analytics.initialize();
+  suite.analytics.trackEvent('first');
+  suite.revokeConsent();
+  suite.analytics.trackEvent('blocked');
+  await suite.analytics.initialize();
+  suite.analytics.trackEvent('second');
+  expect(received).toEqual(['first', 'second']);
+  expect(initialize).toHaveBeenCalledTimes(2);
+});
+
+it('retries only a failed initializer', async () => {
+  const ok = jest.fn();
+  const retry = jest
+    .fn<Promise<void>, []>()
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue(undefined);
+  const gate = createPrivacyGateStore({
+    identity: appIdentity,
+    keyValueStorage: createMemoryKeyValueStorage(),
+    observability: createObservabilitySuite(),
+    deferredInitializers: [
+      { id: 'ok', init: ok },
+      { id: 'retry', init: retry },
+    ],
+  });
+  gate.getState().acceptPrivacyPolicy();
+  gate.getState().ensurePhase2Initialized();
+  expect(retry).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(gate.getState().phase2Initialized).toBe(true));
+  await Promise.resolve();
+  gate.getState().ensurePhase2Initialized();
+  expect(retry).toHaveBeenCalledTimes(2);
+  expect(ok).toHaveBeenCalledTimes(1);
+});
+
+it('keeps delegates without suspend installed once', async () => {
+  const analytics = { initialize: jest.fn(), trackEvent: jest.fn() };
+  const suite = createObservabilitySuite({ analytics });
+  await suite.analytics.initialize();
+  suite.revokeConsent();
+  suite.analytics.trackEvent('blocked');
+  await suite.analytics.initialize();
+  suite.analytics.trackEvent('accepted');
+  expect(analytics.initialize).toHaveBeenCalledTimes(1);
+  expect(analytics.trackEvent).toHaveBeenCalledTimes(1);
+});
+
+it('ignores stale failures after re-consent and retries both failed delegates', async () => {
+  let fail!: (reason: Error) => void;
+  const first = new Promise<void>((_, reject) => {
+    fail = reject;
+  });
+  const init = jest.fn().mockReturnValueOnce(first);
+  const reporter = {
+    initialize: jest.fn().mockRejectedValueOnce(Error('unavailable')),
+    captureException: jest.fn(),
+    suspend: jest.fn(),
+  };
+  const analytics = {
+    initialize: jest.fn().mockRejectedValueOnce(Error('unavailable')),
+    trackEvent: jest.fn(),
+    suspend: jest.fn(),
+  };
+  const suite = createObservabilitySuite({ errorReporter: reporter, analytics });
+  const gate = createPrivacyGateStore({
+    identity: appIdentity,
+    keyValueStorage: createMemoryKeyValueStorage(),
+    observability: suite,
+    deferredInitializers: [{ id: 'old', init, onConsentRevoked: jest.fn() }],
+  });
+  gate.getState().acceptPrivacyPolicy();
+  await waitFor(() =>
+    expect(suite.logger.getRecentEntries().filter((e) => e.level === 'error')).toHaveLength(2),
+  );
+  gate.getState().ensurePhase2Initialized();
+  expect(analytics.initialize).toHaveBeenCalledTimes(2);
+  expect(reporter.initialize).toHaveBeenCalledTimes(2);
+  gate.getState().resetPrivacyConsent();
+  gate.getState().ensurePhase2Initialized();
+  expect(init).toHaveBeenCalledTimes(1);
+  gate.getState().acceptPrivacyPolicy();
+  fail(Error('old'));
+  await Promise.resolve();
+  gate.getState().ensurePhase2Initialized();
+  expect(init).toHaveBeenCalledTimes(2);
+});
+
+it('retries synchronous hook errors and stops when consent is revoked mid-pass', () => {
+  const sync = jest.fn().mockImplementationOnce(() => {
+    throw Error('offline');
+  });
+  const after = jest.fn();
+  const gate = createPrivacyGateStore({
+    identity: appIdentity,
+    keyValueStorage: createMemoryKeyValueStorage(),
+    observability: createObservabilitySuite(),
+    deferredInitializers: [
+      { id: 'sync', init: sync },
+      {
+        id: 'stop',
+        init: () => gate.getState().resetPrivacyConsent(),
+        onConsentRevoked: jest.fn(),
+      },
+      { id: 'after', init: after },
+    ],
+  });
+  gate.getState().acceptPrivacyPolicy();
+  expect(after).not.toHaveBeenCalled();
+  gate.getState().acceptPrivacyPolicy();
+  expect(sync).toHaveBeenCalledTimes(2);
+});
+
+it('blocks reentrant initialization while running consent revocation handlers', () => {
+  const analytics = { initialize: jest.fn(), suspend: jest.fn(), trackEvent: jest.fn() };
+  const suite = createObservabilitySuite({ analytics });
+  const gate = createPrivacyGateStore({
+    identity: appIdentity,
+    keyValueStorage: createMemoryKeyValueStorage(),
+    observability: suite,
+    deferredInitializers: [
+      {
+        id: 'reentrant',
+        init: jest.fn(),
+        onConsentRevoked() {
+          gate.getState().ensurePhase2Initialized();
+          suite.analytics.trackEvent('revoking');
+        },
+      },
+    ],
+  });
+  gate.getState().acceptPrivacyPolicy();
+  gate.getState().resetPrivacyConsent();
+  expect(analytics.initialize).toHaveBeenCalledTimes(1);
+  expect(analytics.trackEvent).not.toHaveBeenCalled();
 });

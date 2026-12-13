@@ -24,6 +24,7 @@ import { createObservabilitySuite } from '../observability/observability';
 import { createPermissionCoordinator } from '../permissions/permission-coordinator';
 import { createPreferencesStore } from '../preferences/preferences-store';
 import { createNativeKeyValueStorage, createNativeSecretStorage } from '../storage/native-storage';
+import { clearUploadCheckpoints } from '../storage/upload-checkpoints';
 import { createDrawerStore } from '../ui/drawer-store';
 import { createToastStore } from '../ui/toast-store';
 import {
@@ -124,6 +125,7 @@ function bootCoreServices(
   authSessionStore.getState().onSessionCleared(() => {
     queryClient.clear();
     queryPersistence.clearPersistedSnapshots();
+    clearUploadCheckpoints(boot.keyValueStorage);
   });
 
   const otaCoordinator = createOtaUpdateCoordinator({

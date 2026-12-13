@@ -86,9 +86,25 @@ declare module '../../runtime/app-runtime' {
   }
 }
 
+// Lite 可独立启用 upload，不依赖 auth 模块的类型或实现。
+function uploadSessionOptions(store?: {
+  getState(): { user: { id: string } | null; getSessionRevision(): number };
+  subscribe(listener: () => void): () => void;
+}) {
+  if (!store) return {};
+  return {
+    getSession: () => {
+      const state = store.getState();
+      return { userId: state.user?.id ?? null, revision: state.getSessionRevision() };
+    },
+    subscribeSession: store.subscribe,
+  };
+}
+
 // 原因：上传只用到已有的选图/文件权限，不新增清单权限；驱动可被覆写，便于测试与替换为对象存储直传或 TUS 断点续传
 export function useUploadCapability() {
-  const { identity, httpClient, keyValueStorage, capabilityOverrides } = useAppRuntime();
+  const { identity, httpClient, keyValueStorage, capabilityOverrides, authSessionStore } =
+    useAppRuntime();
   const uploadOverride = capabilityOverrides?.uploadDriver;
   const compressionOverride = capabilityOverrides?.imageCompressionDriver;
   const mediaCompressionDriverOverride = capabilityOverrides?.mediaCompressionDriver;
@@ -109,6 +125,7 @@ export function useUploadCapability() {
           httpClient,
           keyValueStorage,
           fileReader: tusFileReaderOverride,
+          ...uploadSessionOptions(authSessionStore),
         }),
       compressionDriver: compressionOverride ?? createNativeImageCompressionDriver(),
       mediaCompressionEnabled,
@@ -120,6 +137,7 @@ export function useUploadCapability() {
     };
   }, [
     httpClient,
+    authSessionStore,
     keyValueStorage,
     uploadOverride,
     compressionOverride,

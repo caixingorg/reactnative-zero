@@ -256,7 +256,10 @@ export function CheckoutScreen({ onBack }: CheckoutScreenProps): React.JSX.Eleme
           paymentService.billing.fetchProducts(['pro_monthly'], 'subscription'),
           paymentService.billing.fetchProducts(['pro_lifetime'], 'non_consumable'),
         ]);
-        await paymentService.checkout.recoverPendingSessions({ userId: currentUserId });
+        await paymentService.checkout.recoverPendingSessions({
+          userId: currentUserId,
+          isCurrent: () => active,
+        });
         if (!active) {
           return;
         }

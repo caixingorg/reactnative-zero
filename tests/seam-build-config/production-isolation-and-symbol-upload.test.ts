@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { guardBundleScript, guardGradle } from '@root/config/with-release-variant';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -222,5 +223,61 @@ describe('Production isolation, placeholder domain gate & Fastlane debug symbols
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+it.each([
+  "require('./metro.config.js')",
+  "require('./babel.config.js')({cache:{using:fn=>fn()}})",
+  "require('expo/config').getConfig(process.cwd())",
+])('rejects Release without APP_VARIANT in %s', (script) => {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    CONFIGURATION: 'Release',
+  };
+  delete env.APP_VARIANT;
+  expect(() => execFileSync(process.execPath, ['-e', script], { env, stdio: 'pipe' })).toThrow(
+    /APP_VARIANT/,
+  );
+});
+
+describe('Release build identity', () => {
+  const { resolveActiveVariant } = require('../../config/resolve-active-variant') as {
+    resolveActiveVariant: (env: Record<string, string | undefined>) => string;
+  };
+  it('defaults only for development and allows explicit staging archives', () => {
+    expect(resolveActiveVariant({})).toBe('development');
+    expect(resolveActiveVariant({ APP_VARIANT: 'staging', NODE_ENV: 'production' })).toBe(
+      'staging',
+    );
+    for (const env of [
+      { APP_VARIANT: '' },
+      { APP_VARIANT: 'prod' },
+      { CI_RELEASE: 'true' },
+      { CONFIGURATION: 'Release' },
+      { NODE_ENV: 'production' },
+    ]) {
+      expect(() => resolveActiveVariant(env)).toThrow(/APP_VARIANT/);
+    }
+  });
+  it('replaces native guards on a repeated prebuild and only accepts matching archives', () => {
+    const before = 'export PROJECT_ROOT=..\n: react-native-xcode.sh\n';
+    const script = guardBundleScript(guardBundleScript(before, 'production'), 'staging');
+    expect(guardBundleScript(script, 'staging')).toBe(script);
+    expect(script).not.toContain('(production)');
+    const gradle = guardGradle(guardGradle('android {}\n', 'production'), 'staging');
+    expect(guardGradle(gradle, 'staging')).toBe(gradle);
+    expect(gradle).not.toContain('(production)');
+    expect(gradle).toContain("System.getenv('APP_VARIANT') != 'staging'");
+    for (const variant of [undefined, 'development', 'staging', 'production']) {
+      const run = (configuration: string) =>
+        spawnSync('/bin/sh', ['-c', script], {
+          env: { NODE_ENV: 'test', APP_VARIANT: variant, CONFIGURATION: configuration },
+        });
+      expect(run('Release').status).toBe(variant === 'staging' ? 0 : 1);
+      expect(run('Debug').status).toBe(0);
+    }
+    expect(() => guardBundleScript('no bundle phase', 'production')).toThrow('Missing Xcode');
   });
 });

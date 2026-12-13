@@ -431,6 +431,15 @@ describe('Payment Capability Module (seam-runtime)', () => {
     expect(wrongUserRecovered).toHaveLength(0);
     expect(recoveredOutcomes).toHaveLength(0);
 
+    let current = true;
+    const stale = secondProcessPayment.checkout.recoverPendingSessions({
+      userId: 'user-A',
+      isCurrent: () => current,
+    });
+    current = false;
+    expect(await stale).toEqual([]);
+    expect(recoveredOutcomes).toEqual([]);
+
     // Correct user recovers and clears persisted session
     const rightUserRecovered = await secondProcessPayment.checkout.recoverPendingSessions({
       userId: 'user-A',

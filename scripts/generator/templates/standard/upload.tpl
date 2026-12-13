@@ -431,6 +431,27 @@ describe('Seam: image compression and single-file upload', () => {
       },
     };
 
+    it('starts from zero on account switch and never resumes a different account', async()=>{
+      const runtime=await createRuntimeWithTokens();
+      const kv=createMemoryKeyValueStorage();
+      let userId='a';
+      const make=(server:ReturnType<typeof createInMemoryTusServerStack>)=>createTusResumableUploader({
+        httpClient:runtime.httpClient,keyValueStorage:kv,fileReader:memoryFileReader,
+        retryDelays:[],httpStack:server.httpStack,getSession:()=>({userId,revision:1}),
+      });
+      const file={fileUri:'file:///same',fileName:'same',mimeType:'video/mp4',size:12,chunkSizeBytes:4};
+      await expect(make(createInMemoryTusServerStack({failPatchCallIndex:2})).upload(file)).rejects.toMatchObject({kind:'network'});
+      userId='b';
+      const next=createInMemoryTusServerStack();
+      await make(next).upload(file);
+      expect(next.headCalls).toBe(0);
+      expect(next.patchOffsets).toEqual([0,4,8]);
+      userId='a';
+      const original=createInMemoryTusServerStack();
+      await make(original).upload(file);
+      expect(original.headCalls).toBe(1);
+    });
+
     it('streams chunks via tus-js-client, persists checkpoint in MMKV on drop, and resumes via HEAD without re-uploading completed chunks', async () => {
       const runtime = await createRuntimeWithTokens();
       const kv = createMemoryKeyValueStorage();

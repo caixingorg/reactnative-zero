@@ -7,6 +7,7 @@ import {
   computeResize,
   createMediaCompressionCapability,
   createTusResumableUploader,
+  createMmkvTusUrlStorage,
   createUploadQueueStore,
   createUploadService,
   runUploadWithMediaCleanup,
@@ -452,6 +453,102 @@ describe('Seam: image compression and single-file upload', () => {
         };
       },
     };
+
+    it('cancels an active request on session change and releases the listener', async () => {
+      const runtime = await createRuntimeWithTokens();
+      const kv = createMemoryKeyValueStorage();
+      let revision = 1;
+      const unsubscribe = jest.fn();
+      let change!: () => void;
+      const server = createInMemoryTusServerStack();
+      const uploader = createTusResumableUploader({
+        httpClient: runtime.httpClient,
+        keyValueStorage: kv,
+        fileReader: memoryFileReader,
+        httpStack: server.httpStack,
+        getSession: () => ({ userId: 'same', revision }),
+        subscribeSession: (listener) => {
+          change = listener;
+          return unsubscribe;
+        },
+      });
+      const file = {
+        fileUri: 'file:///same',
+        fileName: 'same',
+        mimeType: 'video/mp4',
+        size: 12,
+        chunkSizeBytes: 4,
+      };
+      const task = uploader.upload({
+        ...file,
+        onProgress: () => {
+          revision++;
+          change();
+        },
+      });
+      await expect(task).rejects.toMatchObject({ kind: 'cancelled' });
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(server.patchOffsets.length).toBeLessThan(3);
+    });
+
+    it('does not persist unowned checkpoints while an authenticated app is hydrating', async () => {
+      const runtime = await createRuntimeWithTokens();
+      const kv = createMemoryKeyValueStorage();
+      const uploader = createTusResumableUploader({
+        httpClient: runtime.httpClient,
+        keyValueStorage: kv,
+        fileReader: memoryFileReader,
+        retryDelays: [],
+        httpStack: createInMemoryTusServerStack({ failPatchCallIndex: 2 }).httpStack,
+        getSession: () => ({ userId: null, revision: 0 }),
+      });
+      await expect(
+        uploader.upload({
+          fileUri: 'file:///pending',
+          fileName: 'pending',
+          mimeType: 'video/mp4',
+          size: 12,
+          chunkSizeBytes: 4,
+        }),
+      ).rejects.toMatchObject({ kind: 'network' });
+      expect(kv.getString(TUS_URL_STORAGE_KEY)).toBeUndefined();
+    });
+
+    it('starts from zero on account switch and never resumes a different account', async () => {
+      const runtime = await createRuntimeWithTokens();
+      const kv = createMemoryKeyValueStorage();
+      let userId = 'a';
+      let revision = 1;
+      const make = (server: ReturnType<typeof createInMemoryTusServerStack>) =>
+        createTusResumableUploader({
+          httpClient: runtime.httpClient,
+          keyValueStorage: kv,
+          fileReader: memoryFileReader,
+          retryDelays: [],
+          httpStack: server.httpStack,
+          getSession: () => ({ userId, revision }),
+        });
+      const file = {
+        fileUri: 'file:///same',
+        fileName: 'same',
+        mimeType: 'video/mp4',
+        size: 12,
+        chunkSizeBytes: 4,
+      };
+      await expect(
+        make(createInMemoryTusServerStack({ failPatchCallIndex: 2 })).upload(file),
+      ).rejects.toMatchObject({ kind: 'network' });
+      userId = 'b';
+      const next = createInMemoryTusServerStack();
+      await make(next).upload(file);
+      expect(next.headCalls).toBe(0);
+      expect(next.patchOffsets).toEqual([0, 4, 8]);
+      userId = 'a';
+      revision = 0; // 新进程会重置登录代次，同一用户仍能恢复。
+      const original = createInMemoryTusServerStack();
+      await make(original).upload(file);
+      expect(original.headCalls).toBe(1);
+    });
 
     it('streams chunks via tus-js-client, persists checkpoint in MMKV on drop, and resumes via HEAD without re-uploading completed chunks', async () => {
       const runtime = await createRuntimeWithTokens();
@@ -951,4 +1048,38 @@ describe('Seam: image compression and single-file upload', () => {
       expect(cleaned).toHaveLength(3);
     });
   });
+});
+
+it('removes pending upload URLs on logout', async () => {
+  const runtime = await createRuntimeWithTokens();
+  runtime.keyValueStorage.setString(
+    TUS_URL_STORAGE_KEY,
+    '[{"uploadUrl":"https://upload.invalid/a"}]',
+  );
+  runtime.keyValueStorage.setString('unrelated', 'keep');
+  await runtime.authSessionStore.getState().clearSession();
+  expect(runtime.keyValueStorage.getString(TUS_URL_STORAGE_KEY)).toBeUndefined();
+  expect(runtime.keyValueStorage.getString('unrelated')).toBe('keep');
+});
+
+it('drops ownerless legacy data and ignores both late writes and late removals', async () => {
+  const kv = createMemoryKeyValueStorage();
+  kv.setString('upload.tus_urls_v1', 'legacy');
+  let current = true;
+  const old = createMmkvTusUrlStorage(kv, () => current);
+  expect(kv.getString('upload.tus_urls_v1')).toBeUndefined();
+  const record = {
+    size: 1,
+    metadata: {},
+    creationTime: '2026',
+    uploadUrl: 'https://upload.invalid/b',
+    parallelUploadUrls: null,
+  };
+  current = false;
+  const active = createMmkvTusUrlStorage(kv);
+  const key = await active.addUpload('b', record);
+  await old.addUpload('a', { ...record, uploadUrl: 'https://upload.invalid/a' });
+  await old.removeUpload(key);
+  expect(await old.findAllUploads()).toEqual([]);
+  expect(await active.findAllUploads()).toEqual([expect.objectContaining({ fingerprint: 'b' })]);
 });

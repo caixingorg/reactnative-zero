@@ -4,6 +4,8 @@
 
 ## 一、发版流程
 
+通过 Xcode 或 Gradle 直接打 Release 包时，在 Scheme 的归档构建设置或 Gradle 进程环境中显式提供与预构建一致的 `APP_VARIANT`。例如使用 `APP_VARIANT=staging pnpm exec expo prebuild` 生成的工程，执行 `(cd android && APP_VARIANT=staging ./gradlew assembleRelease)`。缺失或不一致将中止构建。已有工程需重新 prebuild 才能应用原生检查。Fastlane 已在整个构建期间传递变体。
+
 1. 在 PR 里把 `package.json` 的 `version` 改成目标版本，squash 合并到 `main`。
 2. 在 `main` 的合并提交上打标签并推送：
    - `vX.Y.Z` 发 **production**。
