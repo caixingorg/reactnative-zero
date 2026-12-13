@@ -7,9 +7,10 @@
 import * as tus from 'tus-js-client';
 import type { HttpClient } from '../../network/types';
 import type { KeyValueStorageDriver } from '../../storage/types';
+import { LEGACY_TUS_URL_STORAGE_KEY, TUS_URL_STORAGE_KEY } from '../../storage/upload-checkpoints';
 import { UploadError, type UploadProgressEvent } from './upload-service';
 
-export const TUS_URL_STORAGE_KEY = 'upload.tus_urls_v1';
+export { TUS_URL_STORAGE_KEY };
 export const DEFAULT_TUS_CHUNK_SIZE_BYTES = 2 * 1024 * 1024;
 
 interface StoredTusUploadRecord {
@@ -51,6 +52,9 @@ export interface TusResumableUploadResult {
 export interface TusResumableUploaderOptions {
   httpClient: HttpClient;
   keyValueStorage: KeyValueStorageDriver;
+  /** 仅对有账号的应用注入。进程内代次不参与跨重启的持久指纹。 */
+  getSession?: () => { userId: string | null; revision: number };
+  subscribeSession?: (listener: () => void) => () => void;
   /** 默认分片大小（字节），默认 2MB */
   defaultChunkSizeBytes?: number;
   retryDelays?: number[];
@@ -71,7 +75,10 @@ export interface TusFileReader {
 }
 
 // 原因：使用 MMKV 持久化 TUS 断点 URL 与指纹；App 强杀或网络中断后重启上传会自动命中历史记录并从服务端已接收偏移续传
-export function createMmkvTusUrlStorage(keyValueStorage: KeyValueStorageDriver): {
+export function createMmkvTusUrlStorage(
+  keyValueStorage: KeyValueStorageDriver,
+  canAccess: () => boolean = () => true,
+): {
   findAllUploads: () => Promise<StoredTusUploadRecord[]>;
   findUploadsByFingerprint: (fingerprint: string) => Promise<StoredTusUploadRecord[]>;
   removeUpload: (urlStorageKey: string) => Promise<void>;
@@ -80,7 +87,9 @@ export function createMmkvTusUrlStorage(keyValueStorage: KeyValueStorageDriver):
     upload: Omit<StoredTusUploadRecord, 'urlStorageKey' | 'fingerprint'>,
   ) => Promise<string>;
 } {
+  if (canAccess()) keyValueStorage.deleteKey(LEGACY_TUS_URL_STORAGE_KEY);
   function readAll(): StoredTusUploadRecord[] {
+    if (!canAccess()) return [];
     const raw = keyValueStorage.getString(TUS_URL_STORAGE_KEY);
     if (!raw) {
       return [];
@@ -95,6 +104,7 @@ export function createMmkvTusUrlStorage(keyValueStorage: KeyValueStorageDriver):
   }
 
   function writeAll(records: StoredTusUploadRecord[]): void {
+    if (!canAccess()) return;
     if (records.length === 0) {
       keyValueStorage.deleteKey(TUS_URL_STORAGE_KEY);
       return;
@@ -171,7 +181,6 @@ export function createExpoTusFileReader(): TusFileReader {
 export function createTusResumableUploader(options: TusResumableUploaderOptions) {
   const defaultChunkSize = options.defaultChunkSizeBytes ?? DEFAULT_TUS_CHUNK_SIZE_BYTES;
   const retryDelays = options.retryDelays ?? [500, 1000, 2000, 4000];
-  const urlStorage = createMmkvTusUrlStorage(options.keyValueStorage);
   const fileReader = options.fileReader ?? createExpoTusFileReader();
 
   async function resolveAuthHeaders(): Promise<Record<string, string>> {
@@ -192,9 +201,22 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
         throw new UploadError('cancelled', '上传已取消');
       }
 
+      const owner = options.getSession?.();
+      const isCurrent = () => {
+        if (!owner) return true;
+        const now = options.getSession?.();
+        return now?.revision === owner.revision && now.userId === owner.userId;
+      };
+      const cancelled = () => request.signal?.aborted || !isCurrent();
+      const canResume = !owner || Boolean(owner.userId);
+      const urlStorage = createMmkvTusUrlStorage(
+        options.keyValueStorage,
+        () => canResume && isCurrent(),
+      );
       const endpoint =
         request.endpoint ?? `${options.httpClient.getBaseUrl()}${request.path ?? '/uploads/tus'}`;
       const authHeaders = request.endpoint ? {} : await resolveAuthHeaders();
+      if (cancelled()) throw new UploadError('cancelled', '上传已取消');
       const descriptor: TusFileDescriptor = {
         fileUri: request.fileUri,
         fileName: request.fileName,
@@ -202,15 +224,17 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
         size: request.size,
         lastModified: request.lastModified,
       };
-      const fingerprintValue = [
+      const fingerprintValue = JSON.stringify([
+        owner?.userId ?? null,
         descriptor.fileUri,
         descriptor.fileName,
         String(descriptor.size),
         String(descriptor.lastModified ?? 0),
         endpoint,
-      ].join('|');
+      ]);
 
       return new Promise<TusResumableUploadResult>((resolve, reject) => {
+        let unsubscribe: (() => void) | undefined;
         let settled = false;
         let lastBytesUploaded = 0;
 
@@ -219,6 +243,7 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
             return;
           }
           settled = true;
+          unsubscribe?.();
           request.signal?.removeEventListener('abort', handleAbort);
           reject(error);
         };
@@ -228,6 +253,7 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
             return;
           }
           settled = true;
+          unsubscribe?.();
           request.signal?.removeEventListener('abort', handleAbort);
           resolve(result);
         };
@@ -243,18 +269,22 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
             filetype: descriptor.mimeType,
             ...(request.metadata ?? {}),
           },
-          storeFingerprintForResuming: true,
+          storeFingerprintForResuming: canResume,
+          onBeforeRequest: () => {
+            if (cancelled()) throw new UploadError('cancelled', '上传已取消');
+          },
           removeFingerprintOnSuccess: true,
           urlStorage,
           fileReader,
           ...(options.httpStack ? { httpStack: options.httpStack } : {}),
           fingerprint: async () => fingerprintValue,
           onProgress: (bytesSent, bytesTotal) => {
+            if (settled || cancelled()) return;
             lastBytesUploaded = bytesSent;
             request.onProgress?.({ bytesSent, totalBytes: bytesTotal });
           },
           onError: (error) => {
-            if (request.signal?.aborted) {
+            if (cancelled()) {
               finishReject(new UploadError('cancelled', '上传已取消'));
               return;
             }
@@ -277,6 +307,7 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
             finishReject(new UploadError('network', error.message));
           },
           onSuccess: () => {
+            if (cancelled()) return finishReject(new UploadError('cancelled', '上传已取消'));
             finishResolve({
               uploadUrl: upload.url ?? endpoint,
               bytesUploaded: Math.max(lastBytesUploaded, descriptor.size),
@@ -285,20 +316,26 @@ export function createTusResumableUploader(options: TusResumableUploaderOptions)
         });
 
         const handleAbort = (): void => {
-          void upload.abort(false).finally(() => {
-            finishReject(new UploadError('cancelled', '上传已取消'));
+          if (settled) return;
+          finishReject(new UploadError('cancelled', '上传已取消'));
+          void upload.abort(false).catch(() => {
+            // 传输已取消，忽略底层请求关闭时的错误。
           });
         };
 
         request.signal?.addEventListener('abort', handleAbort);
+        unsubscribe = options.subscribeSession?.(() => {
+          if (!isCurrent()) handleAbort();
+        });
 
         void upload
           .findPreviousUploads()
           .then((previousUploads) => {
-            if (request.signal?.aborted) {
+            if (cancelled()) {
               finishReject(new UploadError('cancelled', '上传已取消'));
               return;
             }
+            if (settled) return;
             const latest = previousUploads[0];
             if (latest) {
               upload.resumeFromPreviousUpload(latest);

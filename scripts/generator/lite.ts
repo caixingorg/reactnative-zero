@@ -46,6 +46,8 @@ export function lite(
     'tsconfig.json',
     'babel.config.js',
     'config/app-version.ts',
+    'config/resolve-active-variant.js',
+    'config/with-release-variant.ts',
     'config/babel-plugin-strip-console.js',
     'config/capability-permission-matrix.ts',
     'config/with-android-release-signing.ts',
@@ -125,7 +127,11 @@ export function lite(
     },
     {
       path: 'metro.config.js',
-      content: "module.exports = require('expo/metro-config').getDefaultConfig(__dirname);\n",
+      content: `const variant = require('./config/resolve-active-variant').resolveActiveVariant(process.env);
+const config = require('expo/metro-config').getDefaultConfig(__dirname);
+config.cacheVersion = 'variant-' + variant;
+module.exports = config;
+`,
     },
     { path: '.npmrc', content: 'node-linker=hoisted\n' },
     {

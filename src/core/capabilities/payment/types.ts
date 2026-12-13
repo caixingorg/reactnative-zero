@@ -173,6 +173,8 @@ export interface CheckoutPayOptions {
 }
 
 export interface RecoverSessionsOptions {
+  /** 账号切换、服务释放或撤回授权时丢弃迟到的查单结果。 */
+  isCurrent?: () => boolean;
   userId: string;
 }
 

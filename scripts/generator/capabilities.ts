@@ -65,6 +65,7 @@ export function Prompt(){
     );
   }
   if (has('upload')) {
+    core('storage/upload-checkpoints.ts');
     for (const file of [
       'image-compression',
       'media-compression',
@@ -150,7 +151,7 @@ import type {CapabilityOverrideMap} from './app-runtime';
 const capabilityOverrides:CapabilityOverrideMap={};
 export function useAppRuntime(){
  if(gate.getState().phase!=='ready')throw Error('Consent required');
- return {identity:appIdentity,env,logger:observability.logger,keyValueStorage:storage,capabilityOverrides,${has('permissions') ? 'permissionCoordinator:permissions.coordinator,' : ''}${has('auth') ? 'secretStorage,' : ''}${has('upload') ? 'httpClient,' : ''}};
+ return {identity:appIdentity,env,logger:observability.logger,keyValueStorage:storage,capabilityOverrides,${has('permissions') ? 'permissionCoordinator:permissions.coordinator,' : ''}${has('auth') ? 'secretStorage,' : ''}${has('upload') ? (has('auth') ? 'httpClient, authSessionStore:session,' : 'httpClient, authSessionStore:undefined,') : ''}};
 }`,
   );
   if (has('media') && has('account')) {

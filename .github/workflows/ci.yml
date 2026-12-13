@@ -13,6 +13,9 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ inputs.ref || github.ref }}
   cancel-in-progress: true

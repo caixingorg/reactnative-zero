@@ -99,35 +99,52 @@ export function createRingBufferLogger(options: RingBufferLoggerOptions = {}): L
   };
 }
 
-// 原因：遵循 ADR-0004，在二阶段隐私同意前（或撤回同意后）严格关闭外部上报阀门；底层委托 SDK 仅初始化一次以防重复挂载原生监听
+// 未提供 suspend 的 SDK 保留原监听。关闭过的 SDK 则必须在下次授权时重建。
+function consentLifecycle(delegate: ErrorReporter | AnalyticsTracker | undefined) {
+  let active = false;
+  let attempt: { pending?: Promise<void> } | undefined;
+  return {
+    active: () => active,
+    async initialize() {
+      active = true;
+      if (!delegate || attempt) return attempt?.pending;
+      const current: { pending?: Promise<void> } = {};
+      attempt = current;
+      function failed(error: unknown): never {
+        if (attempt === current) {
+          attempt = undefined;
+          active = false;
+        }
+        throw error;
+      }
+      try {
+        const result = delegate.initialize();
+        if (result) current.pending = Promise.resolve(result).catch(failed);
+        return current.pending;
+      } catch (error) {
+        return failed(error);
+      }
+    },
+    suspend() {
+      active = false;
+      if (delegate?.suspend) {
+        attempt = undefined;
+        delegate.suspend();
+      }
+    },
+  };
+}
+
 export function createConsentGatedErrorReporter(
   delegate: ErrorReporter | undefined,
   logger: Logger,
 ): ErrorReporter {
-  let consentActive = false;
-  let delegateInitialized = false;
-
+  const lifecycle = consentLifecycle(delegate);
   return {
-    async initialize(): Promise<void> {
-      consentActive = true;
-      logger.info('ErrorReporter initialized');
-      if (delegate && !delegateInitialized) {
-        delegateInitialized = true;
-        await delegate.initialize();
-      }
-    },
-    suspend(): void {
-      consentActive = false;
-      // 原因：只有实现了 suspend 的委托方才会被真正关闭（如 Sentry client.close），重新同意时必须让它能再次初始化；
-      // 没有 suspend 的委托方保持「只初始化一次」，避免重复挂载原生监听
-      if (delegate?.suspend) {
-        delegateInitialized = false;
-        delegate.suspend();
-      }
-      logger.info('ErrorReporter suspended after privacy consent reset');
-    },
+    initialize: lifecycle.initialize,
+    suspend: lifecycle.suspend,
     captureException(error: unknown, context?: Record<string, unknown>): void {
-      if (!consentActive) {
+      if (!lifecycle.active()) {
         logger.warn('Suppressed external error reporting prior to Phase 2 consent', context);
         return;
       }
@@ -142,24 +159,12 @@ export function createConsentGatedAnalyticsTracker(
   delegate: AnalyticsTracker | undefined,
   logger: Logger,
 ): AnalyticsTracker {
-  let consentActive = false;
-  let delegateInitialized = false;
-
+  const lifecycle = consentLifecycle(delegate);
   return {
-    async initialize(): Promise<void> {
-      consentActive = true;
-      logger.info('AnalyticsTracker initialized');
-      if (delegate && !delegateInitialized) {
-        delegateInitialized = true;
-        await delegate.initialize();
-      }
-    },
-    suspend(): void {
-      consentActive = false;
-      delegate?.suspend?.();
-    },
+    initialize: lifecycle.initialize,
+    suspend: lifecycle.suspend,
     trackEvent(eventName: string, properties?: Record<string, unknown>): void {
-      if (!consentActive) {
+      if (!lifecycle.active()) {
         return;
       }
       if (delegate) {
@@ -196,8 +201,13 @@ export function createObservabilitySuite(
     errorReporter,
     analytics,
     revokeConsent: () => {
-      errorReporter.suspend?.();
-      analytics.suspend?.();
+      for (const service of [errorReporter, analytics]) {
+        try {
+          service.suspend?.();
+        } catch {
+          logger.error('Failed to suspend observability delegate');
+        }
+      }
     },
   };
 }

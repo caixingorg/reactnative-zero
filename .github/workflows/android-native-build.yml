@@ -11,10 +11,14 @@ on:
       - 'app.config.ts'
       - 'app.identity.ts'
       - 'config/**'
+      - 'modules/**'
       - 'babel.config.js'
       - 'metro.config.js'
       - '.github/workflows/android-native-build.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: android-native-${{ github.ref }}

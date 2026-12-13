@@ -57,6 +57,10 @@ it('does not report before consent or after revocation, restores the host handle
  expect(revoke).toHaveBeenCalled();
  handler('revoked');
  expect(reporter.captureException).toHaveBeenCalledTimes(3);
+ gate.getState().acceptPrivacyPolicy();
+ suite.analytics.trackEvent('resumed');
+ expect(analytics.initialize).toHaveBeenCalledTimes(2);
+ expect(analytics.trackEvent).toHaveBeenCalledTimes(2);
  remove();
  expect(handler).toBe(previous);
  expect(suite.logger.getRecentEntries().length).toBeGreaterThan(0);

@@ -60,9 +60,12 @@ export function createPrivacyGateStore({
     ? 'ready'
     : 'awaiting-consent';
 
-  const executedIds = new Set<string>();
+  // 每次尝试独立标记，撤回前的异步失败不得影响重新授权后的新尝试。
+  const attempts = new Map<string, symbol>();
+  let generation = 0;
+  let revoking = false;
 
-  function runPhase2Hooks(): void {
+  function runPhase2Hooks(start: number): void {
     const builtInHooks: DeferredSdkInitializer[] = [
       {
         id: 'core:error-reporter',
@@ -78,31 +81,29 @@ export function createPrivacyGateStore({
     ];
 
     for (const hook of builtInHooks) {
-      if (executedIds.has(hook.id)) {
-        continue;
-      }
-      executedIds.add(hook.id);
+      if (start !== generation) return;
+      if (attempts.has(hook.id)) continue;
+      const marker = Symbol(hook.id);
+      attempts.set(hook.id, marker);
+      const failed = () => {
+        if (attempts.get(hook.id) !== marker) return;
+        attempts.delete(hook.id);
+        observability.logger.error(`Deferred SDK initializer failed [${hook.id}]`);
+      };
       try {
-        const maybePromise = hook.init();
-        if (maybePromise instanceof Promise) {
-          void maybePromise.catch((err: unknown) => {
-            observability.logger.error(`Deferred SDK initializer failed [${hook.id}]`, {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          });
-        }
-      } catch (err) {
-        observability.logger.error(`Deferred SDK initializer threw [${hook.id}]`, {
-          error: err instanceof Error ? err.message : String(err),
-        });
+        const result = hook.init();
+        if (result) void Promise.resolve(result).catch(failed);
+      } catch {
+        failed();
       }
     }
   }
 
   function revokePhase2Hooks(): void {
+    generation += 1;
     observability.revokeConsent();
-    executedIds.delete('core:error-reporter');
-    executedIds.delete('core:analytics');
+    attempts.delete('core:error-reporter');
+    attempts.delete('core:analytics');
 
     for (const hook of deferredInitializers) {
       if (hook.onConsentRevoked) {
@@ -113,7 +114,7 @@ export function createPrivacyGateStore({
             error: err instanceof Error ? err.message : String(err),
           });
         }
-        executedIds.delete(hook.id);
+        attempts.delete(hook.id);
       }
     }
   }
@@ -125,13 +126,13 @@ export function createPrivacyGateStore({
     phase2Initialized: false,
     ensurePhase2Initialized: () => {
       const current = get();
-      if (current.phase !== 'ready' || current.phase2Initialized) {
-        return;
-      }
-      set({ phase2Initialized: true });
-      runPhase2Hooks();
+      if (revoking || current.phase !== 'ready') return;
+      const start = generation;
+      if (!current.phase2Initialized) set({ phase2Initialized: true });
+      runPhase2Hooks(start);
     },
     acceptPrivacyPolicy: () => {
+      if (revoking) return;
       keyValueStorage.setString(ACCEPTED_PRIVACY_VERSION_KEY, identity.privacyPolicyVersion);
       set({
         phase: 'ready',
@@ -144,15 +145,22 @@ export function createPrivacyGateStore({
       set({ declinedNoticeVisible: true });
     },
     resetPrivacyConsent: () => {
+      if (revoking) return;
       keyValueStorage.deleteKey(ACCEPTED_PRIVACY_VERSION_KEY);
       if (identity.compliance.requirePrivacyConsent) {
-        revokePhase2Hooks();
-        set({
-          phase: 'awaiting-consent',
-          acceptedVersion: undefined,
-          declinedNoticeVisible: false,
-          phase2Initialized: false,
-        });
+        // 撤回处理器可能同步回调门禁，清理完成前禁止重新启动 SDK。
+        revoking = true;
+        try {
+          revokePhase2Hooks();
+        } finally {
+          revoking = false;
+          set({
+            phase: 'awaiting-consent',
+            acceptedVersion: undefined,
+            declinedNoticeVisible: false,
+            phase2Initialized: false,
+          });
+        }
         return;
       }
       set({

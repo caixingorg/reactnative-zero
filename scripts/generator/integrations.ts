@@ -117,7 +117,35 @@ export const observability=createObservabilitySuite({errorReporter:{
       `import type {CreatePaymentServiceOptions} from './types';
 export function getPaymentOptions():Omit<CreatePaymentServiceOptions,'keyValueStorage'>|undefined{return undefined}`,
     );
-    add('src/shared/Payments.tsx', template('enterprise/payments'));
+    let payments = template('enterprise/payments');
+    if (has('wechat-pay') && has('auth')) {
+      payments = payments
+        .replace('{gate,storage,observability}', '{gate,storage,observability,session}')
+        .replace(
+          'function release(',
+          template('enterprise/wechat-recovery') + '\nfunction release(',
+        )
+        .replace(
+          'payment=undefined;',
+          'stopRecovery?.(); stopRecovery=undefined; payment=undefined;',
+        )
+        .replace(
+          'service.initializeDrivers().catch',
+          'service.initializeDrivers().then(()=>watchRecovery(service)).catch',
+        );
+      edit(
+        files,
+        'tests/payment-consent.test.tsx',
+        (v) =>
+          "import {createPendingSessionStore} from '@/core/capabilities/payment/pending-session-store';\n" +
+          v
+            .replace('{render,act}', '{render,act,waitFor}')
+            .replace('{gate}', '{gate,session,storage}') +
+          '\n' +
+          template('enterprise/wechat-recovery-test'),
+      );
+    }
+    add('src/shared/Payments.tsx', payments);
     route("import {Payments} from '@/shared/Payments';", (child) => '<Payments/>' + child);
   }
   if (has('account') && has('notifications')) {

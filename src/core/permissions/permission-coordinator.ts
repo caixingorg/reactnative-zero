@@ -59,31 +59,16 @@ export function createPermissionCoordinator({
     },
   }));
 
-  let dialogTail: Promise<void> = Promise.resolve();
+  let requestTail: Promise<void> = Promise.resolve();
 
   function showDialog(
     mode: PermissionDialogMode,
     title: string,
     description: string,
   ): Promise<boolean> {
-    const resultPromise = dialogTail.then(
-      () =>
-        new Promise<boolean>((resolve) => {
-          promptStore.setState({
-            activePrompt: {
-              mode,
-              title,
-              description,
-              resolve,
-            },
-          });
-        }),
-    );
-    dialogTail = resultPromise.then(
-      () => undefined,
-      () => undefined,
-    );
-    return resultPromise;
+    return new Promise<boolean>((resolve) => {
+      promptStore.setState({ activePrompt: { mode, title, description, resolve } });
+    });
   }
 
   async function openSettings(): Promise<void> {
@@ -126,48 +111,56 @@ export function createPermissionCoordinator({
     }
   }
 
+  async function requestOne(spec: PermissionRequestSpec): Promise<PermissionRequestOutcome> {
+    const currentStatus = await readPermissionStatus(spec);
+    if (currentStatus === 'granted') {
+      return { granted: true, status: 'granted' };
+    }
+
+    if (currentStatus === 'denied_blocked') {
+      await presentBlockedGuide();
+      return { granted: false, status: 'denied_blocked' };
+    }
+
+    if (
+      (currentStatus === 'undetermined' || currentStatus === 'denied_ask_again') &&
+      requirePermissionRationale
+    ) {
+      const acceptedRationale = await showDialog(
+        'rationale',
+        spec.rationale.title,
+        spec.rationale.description,
+      );
+      if (!acceptedRationale) {
+        return {
+          granted: false,
+          status: currentStatus,
+          cancelledByRationale: true,
+        };
+      }
+    }
+
+    const nextStatus = await triggerOsPermission(spec);
+    if (nextStatus === 'granted') {
+      return { granted: true, status: 'granted' };
+    }
+
+    if (nextStatus === 'denied_blocked') {
+      await presentBlockedGuide();
+    }
+
+    return { granted: false, status: nextStatus };
+  }
+
   const coordinator: PermissionCoordinator = {
-    async requestPermissionWithRationale(
-      spec: PermissionRequestSpec,
-    ): Promise<PermissionRequestOutcome> {
-      const currentStatus = await readPermissionStatus(spec);
-      if (currentStatus === 'granted') {
-        return { granted: true, status: 'granted' };
-      }
-
-      if (currentStatus === 'denied_blocked') {
-        await presentBlockedGuide();
-        return { granted: false, status: 'denied_blocked' };
-      }
-
-      if (
-        (currentStatus === 'undetermined' || currentStatus === 'denied_ask_again') &&
-        requirePermissionRationale
-      ) {
-        const acceptedRationale = await showDialog(
-          'rationale',
-          spec.rationale.title,
-          spec.rationale.description,
-        );
-        if (!acceptedRationale) {
-          return {
-            granted: false,
-            status: currentStatus,
-            cancelledByRationale: true,
-          };
-        }
-      }
-
-      const nextStatus = await triggerOsPermission(spec);
-      if (nextStatus === 'granted') {
-        return { granted: true, status: 'granted' };
-      }
-
-      if (nextStatus === 'denied_blocked') {
-        await presentBlockedGuide();
-      }
-
-      return { granted: false, status: nextStatus };
+    requestPermissionWithRationale(spec) {
+      // 状态也要在队首读取，上一项可能已经改变了同一权限的状态。
+      const result = requestTail.then(() => requestOne(spec));
+      requestTail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
     },
 
     async runIfPermitted(options, action) {

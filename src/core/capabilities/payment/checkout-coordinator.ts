@@ -432,11 +432,13 @@ export function createCheckoutCoordinator(deps: CheckoutCoordinatorDeps): Checko
     },
 
     async recoverPendingSessions(options: RecoverSessionsOptions): Promise<PaymentOutcome[]> {
+      if (options.isCurrent?.() === false) return [];
       const validSessions = deps.sessionStore.pruneExpired(deps.now());
       const userSessions = validSessions.filter((session) => session.userId === options.userId);
       const outcomes: PaymentOutcome[] = [];
 
       for (const session of userSessions) {
+        if (options.isCurrent?.() === false) break;
         let res: { status: 'paid' | 'pending' | 'failed' | 'expired'; message?: string };
         try {
           res = await deps.verifier.verifyCheckoutOrder(session.orderId);
@@ -445,6 +447,7 @@ export function createCheckoutCoordinator(deps: CheckoutCoordinatorDeps): Checko
           continue;
         }
 
+        if (options.isCurrent?.() === false) break;
         if (res.status === 'pending') {
           continue;
         }
@@ -480,6 +483,7 @@ export function createCheckoutCoordinator(deps: CheckoutCoordinatorDeps): Checko
           errorCode: outcome.errorCode,
           verifiedByServer: outcome.verifiedByServer,
         });
+        if (options.isCurrent?.() === false) break;
         deps.emitRecovered(outcome);
       }
 

@@ -62,6 +62,9 @@ jest.mock('react-native-gesture-handler',()=>({GestureHandlerRootView:jest.requi
       'network/refresh-failure-policy.ts',
       'network/response-validation.ts',
     );
+    const clearUploads = has('upload') ? 'clearUploadCheckpoints(storage);' : '';
+    if (has('upload'))
+      append("import {clearUploadCheckpoints} from '../storage/upload-checkpoints';");
     append(`
 import {createNativeSecretStorage} from '../storage/native-storage';
 import {createAuthSessionStore} from '../auth/auth-session-store';
@@ -83,8 +86,8 @@ export const httpClient=createHttpClient({getBaseUrl:()=>{
         )
         .replace(
           'return ()=>{stop();',
-          `const clear=session.getState().onSessionCleared(()=>{queryClient.clear();${has('offline-cache') ? 'offline.clearPersistedSnapshots();' : ''}});
- return ()=>{if(gate.getState().phase!=='ready'){${has('offline-cache') ? 'offline.clearPersistedSnapshots();' : ''}void session.getState().clearSession().catch(()=>observability.logger.error('Session cleanup failed'))}clear();stop();`,
+          `const clear=session.getState().onSessionCleared(()=>{queryClient.clear();${clearUploads}${has('offline-cache') ? 'offline.clearPersistedSnapshots();' : ''}});
+ return ()=>{if(gate.getState().phase!=='ready'){${clearUploads}${has('offline-cache') ? 'offline.clearPersistedSnapshots();' : ''}void session.getState().clearSession().catch(()=>observability.logger.error('Session cleanup failed'))}clear();stop();`,
         ),
     );
   }

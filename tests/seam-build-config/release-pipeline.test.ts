@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -205,4 +206,47 @@ describe('Seam: Android emulator E2E stays out of the PR path', () => {
     expect(e2e).toContain('actions/upload-artifact@v4');
     expect(e2e).toContain('if: failure()');
   });
+});
+
+it('passes iOS flow as a quoted argument', () => {
+  const ios = workflows.find((w) => w.file === 'e2e-maestro.yml')?.text ?? '';
+  expect(ios).toContain('MAESTRO_FLOW:');
+  expect(ios).toContain('maestro test "$MAESTRO_FLOW"');
+  expect(ios).not.toMatch(/run:.*github\.event\.inputs\.flow/);
+  expect(ios).toMatch(/^permissions:\s+contents: read/m);
+});
+
+it('covers native module changes on PRs', () => {
+  const yml = workflows.find((w) => w.file === 'android-native-build.yml')?.text ?? '';
+  const pr = yml.split('  pull_request:')[1]?.split('  workflow_dispatch:')[0];
+  expect(pr).toContain("      - 'modules/**'");
+  expect(yml).toContain('./gradlew assembleDebug');
+  expect(yml).toMatch(/^permissions:\s+contents: read/m);
+});
+
+it('only passes tracked iOS flows to Maestro, including in multiline steps', () => {
+  const ios = workflows.find((w) => w.file === 'e2e-maestro.yml')?.text ?? '';
+  const step = ios.split('- name: Run Maestro E2E suite')[1]?.split('- name:')[0] ?? '';
+  const script = step.split('run: |')[1] ?? '';
+  expect(script).not.toContain('github.event.inputs');
+  expect(script).toContain('maestro test "$MAESTRO_FLOW"');
+  // clean-starter 的独立副本没有 .git，使用固定的已跟踪文件清单代替 git。
+  const harness = `set -eo pipefail
+git(){ printf '%s\\n' .maestro/smoke.yaml; }
+maestro(){ printf '%s' "$2"; }
+${script}`;
+  for (const flow of [
+    '.maestro/smoke.yaml',
+    '../untracked.yaml',
+    '.maestro/missing.yaml',
+    'x\n.maestro/smoke.yaml',
+  ]) {
+    const run = spawnSync('/bin/bash', ['-c', harness], {
+      env: { NODE_ENV: 'test', MAESTRO_FLOW: flow, PATH: process.env.PATH },
+      encoding: 'utf8',
+    });
+    const valid = flow === '.maestro/smoke.yaml';
+    expect(run.status).toBe(valid ? 0 : 2);
+    expect(run.stdout).toBe(valid ? flow : '');
+  }
 });
